@@ -13,13 +13,11 @@ unit wd_password;
     are UTF-8, so the result matches Django/Python for the same text. No
     codepage conversion, which would depend on the widestring manager.
   - Verification is constant-time and reports when a hash should be
-    upgraded (legacy format or fewer iterations than the current default).
+    upgraded (fewer iterations than the current default).
   - At most WDPasswordMaxConcurrent hashes run at the same time; the
     others wait. This bounds the CPU a flood of login requests can take.
-
-  Plain text is still accepted by WDVerifyPassword (deprecated) and is
-  flagged for rehash. The old unsalted 'sha256:<hex>' format is no longer
-  supported: such values never match. }
+  - Only this format is accepted: any other stored value (plain text, other
+    hash formats) never matches. }
 
 {$mode objfpc}{$H+}
 
@@ -41,9 +39,10 @@ var
 { Returns a new salted hash of APassword (AIterations <= 0: WDPasswordIterations). }
 function WDHashPassword(const APassword: String; AIterations: Integer = 0): String;
 
-{ Checks APassword against AStored (pbkdf2_sha256 or, deprecated, plain
-  text). ANeedsRehash is True when the password matched but AStored should be
-  replaced by WDHashPassword (legacy format or lower cost). }
+{ Checks APassword against AStored (pbkdf2_sha256 format; anything else is
+  rejected, taking the same time as a real check). ANeedsRehash is True when
+  the password matched but AStored used fewer iterations than
+  WDPasswordIterations and should be replaced by WDHashPassword. }
 function WDVerifyPassword(const APassword, AStored: String;
   out ANeedsRehash: Boolean): Boolean;
 function WDVerifyPassword(const APassword, AStored: String): Boolean;
@@ -215,14 +214,11 @@ begin
     Result := VerifyPBKDF2(APassword, AStored, Iter);
     ANeedsRehash := Result and (Iter < WDPasswordIterations);
   end
-  else if Copy(AStored, 1, 7) = 'sha256:' then
-    // removed unsalted format: reject instead of falling through to plain
-    // text, where typing the stored hash itself would log in
-    Result := False
   else begin
-    // legacy: plain text (e.g. typed in the Object Inspector)
-    Result := (AStored <> '') and SecureEquals(AStored, APassword);
-    ANeedsRehash := Result;
+    // not a supported hash (plain text, old formats...): never matches;
+    // burn the same time so it can't be told apart from a wrong password
+    WDDummyVerify(APassword);
+    Result := False;
   end;
 end;
 

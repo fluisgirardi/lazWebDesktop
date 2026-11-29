@@ -6,8 +6,8 @@ unit wd_auth;
     database etc., inherit from it and implement DoAuthenticate.
   - TWDUserListAuthenticator: user list editable in the Object Inspector.
     Passwords are stored as slow salted hashes (PBKDF2-HMAC-SHA256, see
-    wd_password); generate them with HashPassword. Plain text is still
-    accepted but deprecated.
+    wd_password); generate them with HashPassword. Any other stored value
+    (e.g. plain text) never matches.
   - TWDTokenStore: access tokens issued at login (used by the WebSocket).
 
   IMPORTANT: Authenticate is called on the HTTP thread, not the main thread. }
@@ -60,8 +60,8 @@ type
   published
     property UserName: String read FUserName write FUserName;
     property UserId: String read FUserId write FUserId;
-    { 'pbkdf2_sha256$...' from TWDUserListAuthenticator.HashPassword.
-      Deprecated but accepted: plain text. }
+    { 'pbkdf2_sha256$...' from TWDUserListAuthenticator.HashPassword (or
+      webdesktopconsole --hash). Plain text is NOT accepted. }
     property Password: String read FPassword write FPassword;
     property Enabled: Boolean read FEnabled write FEnabled default True;
     property IsAdmin: Boolean read FIsAdmin write FIsAdmin default False;
@@ -85,9 +85,9 @@ type
 
   { TWDUserListAuthenticator }
 
-  { Called on the HTTP thread after a successful login whose stored password
-    was plain text or used fewer iterations than the current
-    default. ANewHash already replaced it in memory; persist it if you
+  { Called on the HTTP thread after a successful login whose stored hash used
+    fewer iterations than the current default (WDPasswordIterations).
+    ANewHash already replaced it in memory; persist it if you
     load users from a file/database. }
   TWDPasswordUpgradeEvent = procedure(Sender: TObject; const AUserName,
     ANewHash: String) of object;
@@ -114,7 +114,7 @@ type
     class function HashPassword(const APassword: String): String;
   published
     property Users: TWDUserCollection read FUsers write SetUsers;
-    { Replace legacy/weaker stored passwords with a new hash on login. }
+    { On login, replace hashes weaker than WDPasswordIterations with a new one. }
     property AutoUpgradePasswords: Boolean read FAutoUpgrade write FAutoUpgrade default True;
     property OnPasswordUpgrade: TWDPasswordUpgradeEvent read FOnPasswordUpgrade write FOnPasswordUpgrade;
   end;

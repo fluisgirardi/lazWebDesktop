@@ -28,7 +28,7 @@ the X server, not the toolkit.
 | `client/` | web client; embedded via `tools/gen_client_inc.sh` → `src/wd_clientfiles.inc` |
 | `demo/` | `webdesktopdemo` (LCL) and `webdesktopconsole` (service/console) |
 | `tests/test_simd.pas` | checks the SIMD routines against the scalar reference |
-| `tests/test_password.pas` | PBKDF2 test vectors, hash format, legacy formats, rehash |
+| `tests/test_password.pas` | PBKDF2 test vectors, hash format, rejected formats, rehash |
 
 ## Usage
 
@@ -135,9 +135,11 @@ Django/Python. Generate them with `TWDUserListAuthenticator.HashPassword` or
   (`WDPasswordMaxConcurrent`), so a burst of logins can't take all the CPU;
 - an unknown user costs the same time as a wrong password (no user-name
   enumeration by timing);
-- plain-text passwords are still accepted but deprecated: with `AutoUpgradePasswords` (default) they are replaced by a new
-  hash on the next login, and `OnPasswordUpgrade` lets you persist it. The
-  same happens when you raise `WDPasswordIterations`.
+- only this format is accepted: plain-text passwords (or other hash formats)
+  in `TWDUserItem.Password` never match;
+- if you raise `WDPasswordIterations`, older hashes keep working and, with
+  `AutoUpgradePasswords` (default), are replaced by a stronger hash on the
+  next login; `OnPasswordUpgrade` lets you persist it.
 
 Also: per-IP login attempt limit, random tokens with expiry, Xvfb with
 `-nolisten tcp` and its own cookie. **There is no TLS**: on a network, publish

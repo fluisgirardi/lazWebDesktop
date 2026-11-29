@@ -1,5 +1,5 @@
 program test_password;
-{ Checks wd_password: RFC test vectors, hash format, legacy formats,
+{ Checks wd_password: RFC test vectors, hash format, rejected formats,
   rehash detection and concurrent use. }
 {$mode objfpc}{$H+}
 uses
@@ -69,13 +69,17 @@ begin
   H2 := WDHashPassword('x', 20000);
   Check(WDVerifyPassword('x', H2, Rehash) and Rehash, 'fewer iterations -> needs rehash');
 
-  Check(WDVerifyPassword('plain', 'plain', Rehash) and Rehash, 'legacy plain text accepted + rehash');
+  Check(not WDVerifyPassword('plain', 'plain'), 'plain text rejected');
+  T0 := GetTickCount64;
+  WDVerifyPassword('plain', 'plain');
+  Check(GetTickCount64 - T0 >= 100, Format('plain text rejection takes as long as a real check (%d ms)',
+    [GetTickCount64 - T0]));
   Check(not WDVerifyPassword('', ''), 'empty stored value never matches');
   // removed format: neither the password nor the stored value itself works
   Check(not WDVerifyPassword('abc',
     'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'),
     'old sha256: format rejected');
-  Check(not WDVerifyPassword('sha256:ab', 'sha256:ab'), 'sha256: value not taken as plain text');
+  Check(not WDVerifyPassword('sha256:ab', 'sha256:ab'), 'stored value typed as password rejected');
   Check(not WDVerifyPassword('x', 'pbkdf2_sha256$999999999$salt$AAAA'), 'absurd iteration count rejected');
   Check(not WDVerifyPassword('x', 'pbkdf2_sha256$abc$salt$AAAA'), 'malformed hash rejected');
 
