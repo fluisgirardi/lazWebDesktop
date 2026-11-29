@@ -1,21 +1,21 @@
 unit WebDesktopServer;
 
-{ TWebDesktopServer - cria desktops X11 virtuais (Xvfb) e os transmite para o
-  navegador via HTTP + WebSocket, com login e gerenciamento de sessoes.
+{ TWebDesktopServer - creates virtual X11 desktops (Xvfb) and streams them to
+  the browser over HTTP + WebSocket, with login and session management.
 
-  Uso minimo:
+  Minimal usage:
     WD := TWebDesktopServer.Create(Self);
     WD.Width := 1280; WD.Height := 720;
     WD.SessionCommand := 'xterm';
     WD.RequireAuthentication := False;
-    WD.Active := True;      // abrir http://host:8080/
+    WD.Active := True;      // open http://host:8080/
 
-  Requisitos em tempo de execucao: Xvfb, libXtst, libXfixes, libzstd.
+  Runtime requirements: Xvfb, libXtst, libXfixes, libXrandr, libzstd.
 
-  Threads: o syWebSocket entrega mensagens/conexoes via TThread.Queue, ou seja,
-  na thread principal. Em aplicacoes LCL isso e automatico; em aplicacoes
-  console/servico chame CheckSynchronize periodicamente.
-  Ative/desative o componente sempre a partir da thread principal. }
+  Threads: syWebSocket delivers messages/connections via TThread.Queue, i.e.
+  on the main thread. In LCL applications this is automatic; in console/
+  service applications call CheckSynchronize periodically.
+  Always activate/deactivate the component from the main thread. }
 
 {$mode objfpc}{$H+}
 
@@ -33,15 +33,15 @@ type
   TWDLogEvent = procedure(Sender: TObject; const Msg: String) of object;
   TWDSessionNotifyEvent = procedure(Sender: TObject; Kind: TWDSessionEventKind;
     const Info: TWDSessionInfo) of object;
-  { Chamado na thread HTTP (deve ser thread-safe). Se Accept = True o login e
-    aceito com os dados de AInfo, independentemente do Authenticator. }
+  { Called on the HTTP thread (must be thread-safe). If Accept = True the login
+    is accepted with the data in AInfo, regardless of the Authenticator. }
   TWDAuthenticateEvent = procedure(Sender: TObject; const AUser, APassword: String;
     var AInfo: TWDAuthInfo; var Accept: Boolean) of object;
-  { Chamado na thread HTTP antes das rotas internas; Handled = True encerra. }
+  { Called on the HTTP thread before the built-in routes; Handled = True stops. }
   TWDHTTPRequestEvent = procedure(Sender: TObject; ARequest: TFPHTTPConnectionRequest;
     AResponse: TFPHTTPConnectionResponse; var Handled: Boolean) of object;
 
-  { TWDSyTransport - liga o gerenciador de sessoes ao syWebSocket }
+  { TWDSyTransport - connects the session manager to syWebSocket }
 
   TWDSyTransport = class(TWDTransport)
   public
@@ -92,6 +92,8 @@ type
     FSessionCommand, FXServerCommand, FXServerArgs: String;
     FDisplayBase: Integer;
     FIsolateSessions: Boolean;
+    FResolutionMode: TWDResolutionMode;
+    FMaxWidth, FMaxHeight: Integer;
     FUserHomeBase: String;
     FSessionPolicy: TWDSessionPolicy;
     FMaxSessions, FDisconnectTimeout: Integer;
@@ -115,7 +117,7 @@ type
     FHousekeeper: TWDHousekeeper;
     FCarriers: TList;
     FCarriersLock: TRTLCriticalSection;
-    FLoginFails: TStringList; // ip -> "falhas;tick"
+    FLoginFails: TStringList; // ip -> "failures;tick"
     FLoginLock: TRTLCriticalSection;
 
     procedure SetActive(AValue: Boolean);
@@ -143,9 +145,9 @@ type
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
 
-    { Valida usuario/senha (Authenticator e/ou OnAuthenticate). Thread-safe. }
+    { Validates user/password (Authenticator and/or OnAuthenticate). Thread-safe. }
     function Authenticate(const AUser, APassword: String; out AInfo: TWDAuthInfo): Boolean;
-    { Emite um token sem senha (integracao SSO / login externo). }
+    { Issues a token without a password (SSO / external login integration). }
     function IssueToken(const AInfo: TWDAuthInfo): String;
     procedure RevokeToken(const AToken: String);
     function Sessions: TWDSessionInfoArray;
@@ -155,49 +157,57 @@ type
     property Active: Boolean read FActive write SetActive default False;
     property HTTPPort: Integer read FHTTPPort write FHTTPPort default 8080;
     property WebSocketPort: Integer read FWebSocketPort write FWebSocketPort default 9080;
-    { URL publica do WebSocket (ex.: wss://host/wd-ws atras de proxy reverso).
-      Vazio = ws://<host da pagina>:<WebSocketPort>/ }
+    { Public WebSocket URL (e.g. wss://host/wd-ws behind a reverse proxy).
+      Empty = ws://<page host>:<WebSocketPort>/ }
     property WebSocketURL: String read FWebSocketURL write FWebSocketURL;
-    { Resolucao padrao do desktop virtual (pode ser sobrescrita por usuario). }
+    { Who sets the resolution: rmFixed (Width/Height), rmClientLogin (browser
+      at login: URL ?w=&h= or window size) or rmClientDynamic (also follows
+      the window as it is resized). A per-user Width/Height pins it. }
+    property ResolutionMode: TWDResolutionMode read FResolutionMode write FResolutionMode default rmClientDynamic;
+    { Limit for the resolution requested by the client. In rmClientDynamic Xvfb
+      allocates the framebuffer at this size (3840x2160x32bpp ~ 32 MB per session). }
+    property MaxWidth: Integer read FMaxWidth write FMaxWidth default 3840;
+    property MaxHeight: Integer read FMaxHeight write FMaxHeight default 2160;
+    { Default resolution (rmFixed, or a client that did not report a size). }
     property Width: Integer read FWidth write FWidth default 1280;
     property Height: Integer read FHeight write FHeight default 720;
     property ColorDepth: Integer read FColorDepth write FColorDepth default 24;
     property MaxFPS: Integer read FMaxFPS write FMaxFPS default 20;
-    { Nivel zstd: 1 (rapido) .. 19 (menor). }
+    { zstd level: 1 (fast) .. 19 (smallest). }
     property CompressionLevel: Integer read FCompressionLevel write FCompressionLevel default 1;
-    { Comando (sh -c) executado ao iniciar cada desktop: app LCL, WM, DE... }
+    { Command (sh -c) run when each desktop starts: LCL app, WM, DE... }
     property SessionCommand: String read FSessionCommand write FSessionCommand;
     property XServerCommand: String read FXServerCommand write FXServerCommand;
     property XServerArgs: String read FXServerArgs write FXServerArgs;
     property DisplayBase: Integer read FDisplayBase write FDisplayBase default 100;
-    { Cada sessao recebe ambiente limpo, XDG_RUNTIME_DIR e D-Bus proprios:
-      apps de uma sessao nao "vazam" para o desktop de outra. }
+    { Each session gets a clean environment and its own XDG_RUNTIME_DIR and
+      D-Bus: apps of one session don't "leak" onto another session's desktop. }
     property IsolateSessions: Boolean read FIsolateSessions write FIsolateSessions default True;
-    { Se definido, o HOME dos apps de cada usuario e <UserHomeBase>/<usuario>
-      (criado a partir de /etc/skel). Vazio = HOME do processo servidor. }
+    { If set, the HOME of each user's apps is <UserHomeBase>/<user>
+      (created from /etc/skel). Empty = the server process's HOME. }
     property UserHomeBase: String read FUserHomeBase write FUserHomeBase;
     property SessionPolicy: TWDSessionPolicy read FSessionPolicy write FSessionPolicy default spPerUser;
-    { 0 = ilimitado }
+    { 0 = unlimited }
     property MaxSessions: Integer read FMaxSessions write FMaxSessions default 0;
-    { Segundos que uma sessao sem clientes sobrevive. -1 = para sempre. }
+    { Seconds a session with no clients survives. -1 = forever. }
     property DisconnectTimeout: Integer read FDisconnectTimeout write FDisconnectTimeout default 300;
-    { Quando o programa principal (SessionCommand) termina, a sessao inteira
-      e encerrada (WM e demais apps junto) e o usuario faz logout: o token
-      usado e revogado e o navegador volta para a tela de login. }
+    { When the main program (SessionCommand) exits, the whole session is shut
+      down (WM and other apps with it) and the user is logged out: the token
+      used is revoked and the browser returns to the login screen. }
     property CloseSessionOnAppExit: Boolean read FCloseSessionOnAppExit write FCloseSessionOnAppExit default True;
     property RequireAuthentication: Boolean read FRequireAuthentication write FRequireAuthentication default True;
     property Authenticator: TWDCustomAuthenticator read FAuthenticator write SetAuthenticator;
     property AnonymousUser: String read FAnonymousUser write FAnonymousUser;
-    { Validade do token de login em segundos. }
+    { Login token lifetime in seconds. }
     property TokenLifetime: Integer read FTokenLifetime write FTokenLifetime default 43200;
-    { Se definido, serve o cliente web deste diretorio em vez do embutido. }
+    { If set, serves the web client from this directory instead of the embedded one. }
     property ClientDir: String read FClientDir write FClientDir;
     property Title: String read FTitle write FTitle;
 
-    { Eventos entregues na thread principal. }
+    { Events delivered on the main thread. }
     property OnLog: TWDLogEvent read FOnLog write FOnLog;
     property OnSessionEvent: TWDSessionNotifyEvent read FOnSessionEvent write FOnSessionEvent;
-    { Eventos chamados na thread HTTP. }
+    { Events called on the HTTP thread. }
     property OnAuthenticate: TWDAuthenticateEvent read FOnAuthenticate write FOnAuthenticate;
     property OnHTTPRequest: TWDHTTPRequestEvent read FOnHTTPRequest write FOnHTTPRequest;
   end;
@@ -210,11 +220,14 @@ uses
 {$I wd_clientfiles.inc}
 
 const
+  ResolutionModeNames: array[TWDResolutionMode] of String = ('fixed', 'login', 'dynamic');
+
+const
   LOGIN_MAX_FAILS = 5;
   LOGIN_BLOCK_MS = 30000;
 
 type
-  { Leva um evento para a thread principal via TThread.Queue. }
+  { Carries an event to the main thread via TThread.Queue. }
   TWDEventCarrier = class
   public
     Owner: TWebDesktopServer;
@@ -293,7 +306,7 @@ end;
 procedure TWDHTTPThread.Execute;
 begin
   try
-    FServer.Active := True; // bloqueia ate StopServer
+    FServer.Active := True; // blocks until StopServer
   except
     on E: Exception do
       FOwner.MgrLog('Servidor HTTP: ' + E.Message);
@@ -368,6 +381,9 @@ begin
   FXServerArgs := '-nolisten tcp -noreset';
   FDisplayBase := 100;
   FIsolateSessions := True;
+  FResolutionMode := rmClientDynamic;
+  FMaxWidth := 3840;
+  FMaxHeight := 2160;
   FSessionPolicy := spPerUser;
   FDisconnectTimeout := 300;
   FCloseSessionOnAppExit := True;
@@ -432,7 +448,7 @@ begin
     Exit;
   end;
   if csDesigning in ComponentState then begin
-    FActive := AValue; // nao sobe servidores dentro da IDE
+    FActive := AValue; // don't start servers inside the IDE
     Exit;
   end;
   if AValue = FActive then Exit;
@@ -443,8 +459,8 @@ procedure CheckPortFree(APort: Integer; AReuse: Boolean; const AWhat: String);
 var
   S: TTCPBlockSocket;
 begin
-  // o syWebSocket faz bind sem SO_REUSEADDR e nao reporta falha (fica "ativo"
-  // sem escutar). Testa antes para dar um erro claro.
+  // syWebSocket binds without SO_REUSEADDR and doesn't report failure (stays
+  // "active" without listening). Check first to give a clear error.
   S := TTCPBlockSocket.Create;
   try
     S.CreateSocket;
@@ -494,6 +510,9 @@ begin
     XServerArgs := FXServerArgs;
     DisplayBase := FDisplayBase;
     IsolateSessions := FIsolateSessions;
+    ResolutionMode := FResolutionMode;
+    MaxWidth := EnsureRangeInt(FMaxWidth, WD_MIN_WIDTH, 16384);
+    MaxHeight := EnsureRangeInt(FMaxHeight, WD_MIN_HEIGHT, 16384);
     UserHomeBase := FUserHomeBase;
     MaxFPS := FMaxFPS;
     CompressionLevel := FCompressionLevel;
@@ -530,7 +549,7 @@ begin
   if not FActive and (FWS = nil) then Exit;
   FActive := False;
 
-  // 1) para de aceitar logins e housekeeping
+  // 1) stop accepting logins and housekeeping
   if Assigned(FHTTP) then begin
     FHTTP.StopServer;
     FHTTP.WaitFor;
@@ -542,12 +561,12 @@ begin
     FreeAndNil(FHousekeeper);
   end;
 
-  // 2) encerra sessoes (captura, clientes, Xvfb)
+  // 2) shut down sessions (capture, clients, Xvfb)
   if Assigned(FSessions) then
     FSessions.CloseAll;
 
-  // 3) fecha conexoes restantes e espera seus OnTerminate (que rodam via
-  //    Synchronize na thread principal e referenciam FWS) antes de liberar FWS
+  // 3) close the remaining connections and wait for their OnTerminate (which
+  //    runs via Synchronize on the main thread and references FWS) before freeing FWS
   if Assigned(FWS) then begin
     L := FWS.LockedClientList.LockList;
     try
@@ -761,7 +780,7 @@ begin
   FileName := APath;
   if (FileName = '/') or (FileName = '') then FileName := '/index.html';
   Delete(FileName, 1, 1);
-  // so nomes simples: sem subdiretorios nem '..'
+  // plain names only: no subdirectories or '..'
   if (Pos('/', FileName) > 0) or (Pos('..', FileName) > 0) or (Pos('\', FileName) > 0) then
     Exit(False);
 
@@ -836,9 +855,11 @@ begin
   IP := ARequest.RemoteAddress;
 
   if Path = '/api/config' then begin
-    Json(200, Format('{"title":%s,"auth":%s,"wsPort":%d,"wsUrl":%s,"version":%d}',
+    Json(200, Format('{"title":%s,"auth":%s,"wsPort":%d,"wsUrl":%s,"version":%d,' +
+      '"resolution":%s,"maxW":%d,"maxH":%d}',
       [JSONStr(FTitle), BoolToStr(FRequireAuthentication, 'true', 'false'),
-       FWebSocketPort, JSONStr(FWebSocketURL), WD_PROTOCOL_VERSION]));
+       FWebSocketPort, JSONStr(FWebSocketURL), WD_PROTOCOL_VERSION,
+       JSONStr(ResolutionModeNames[FResolutionMode]), FMaxWidth, FMaxHeight]));
   end
 
   else if (Path = '/api/login') and (ARequest.Method = 'POST') then begin
@@ -866,7 +887,7 @@ begin
     Json(200, '{}');
   end
 
-  // ---- administracao (token de usuario IsAdmin) ----
+  // ---- administration (IsAdmin user token) ----
   else if Path = '/api/sessions' then begin
     if not RequireAdmin then Exit;
     List := FSessions.Sessions;

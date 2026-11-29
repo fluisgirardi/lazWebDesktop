@@ -1,8 +1,8 @@
 unit wd_zstd;
 
-{ Bindings minimos da libzstd usados pelo WebDesktop.
-  Usa contexto de compressao reaproveitavel (um por thread de captura),
-  evitando alocar estado interno do zstd a cada quadro. }
+{ Minimal libzstd bindings used by WebDesktop.
+  Uses a reusable compression context (one per capture thread), avoiding
+  allocating zstd's internal state on every frame. }
 
 {$mode objfpc}{$H+}
 
@@ -27,7 +27,7 @@ function ZSTD_compressCCtx(cctx: PZSTD_CCtx; dst: Pointer; dstCapacity: csize_t;
 
 type
 
-  { TWDZstdCompressor - nao e thread-safe; use uma instancia por thread. }
+  { TWDZstdCompressor - not thread-safe; use one instance per thread. }
 
   TWDZstdCompressor = class
   private
@@ -36,8 +36,8 @@ type
   public
     constructor Create(aLevel: Integer = 1);
     destructor Destroy; override;
-    { Comprime Src[0..SrcSize) em Dst a partir de DstOffset. Dst e redimensionado
-      conforme necessario. Retorna o tamanho comprimido ou -1 em erro. }
+    { Compresses Src[0..SrcSize) into Dst starting at DstOffset. Dst is resized
+      as needed. Returns the compressed size or -1 on error. }
     function Compress(Src: Pointer; SrcSize: SizeUInt; var Dst: TBytes;
       DstOffset: SizeUInt): SizeInt;
     property Level: Integer read FLevel write FLevel;

@@ -72,6 +72,25 @@ object FormMain: TFormMain
       TabOrder = 3
       Value = 9080
     end
+    object CbResMode: TComboBox
+      Left = 520
+      Height = 27
+      Hint = 'Quem define a resolucao do desktop'
+      Top = 10
+      Width = 228
+      ItemHeight = 0
+      ItemIndex = 2
+      Items.Strings = (
+        'Fixa (largura x altura)'
+        'Do navegador no login'
+        'Acompanha a janela do navegador'
+      )
+      ParentShowHint = False
+      ShowHint = True
+      Style = csDropDownList
+      TabOrder = 9
+      Text = 'Acompanha a janela do navegador'
+    end
     object LblCmd: TLabel
       Left = 12
       Height = 17

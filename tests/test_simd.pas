@@ -1,5 +1,5 @@
 program test_simd;
-{ Compara as rotinas SIMD com a referencia escalar (tamanhos e alinhamentos variados). }
+{ Checks the SIMD routines against the scalar reference (various sizes and alignments). }
 {$mode objfpc}{$H+}
 uses SysUtils, wd_simd;
 

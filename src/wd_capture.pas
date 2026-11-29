@@ -1,16 +1,16 @@
 unit wd_capture;
 
-{ Thread de captura + injecao de entrada de UM display virtual.
+{ Capture + input injection thread for ONE virtual display.
 
   Loop:
-    1. Aguarda o proximo quadro (ou ate chegar evento de entrada).
-    2. Injeta a entrada pendente via XTEST.
-    3. Captura a tela com XShmGetImage, converte BGRX -> RGBA.
-    4. XOR com o quadro anterior; localiza a faixa de linhas alterada;
-       comprime (zstd) so essa faixa e envia aos clientes sincronizados.
-    5. Clientes novos (ou que pediram refresh) recebem um KEYFRAME so para eles.
+    1. Wait for the next frame (or until an input event arrives).
+    2. Inject pending input via XTEST.
+    3. Capture the screen with XShmGetImage, convert BGRX -> RGBA.
+    4. XOR with the previous frame; find the changed band of rows;
+       compress (zstd) only that band and send it to synced clients.
+    5. New clients (or those that asked for a refresh) get a KEYFRAME of their own.
 
-  A conexao Xlib pertence exclusivamente a esta thread. }
+  The Xlib connection belongs exclusively to this thread. }
 
 {$mode objfpc}{$H+}
 
@@ -26,10 +26,10 @@ type
 
   TWDStreamClient = class
   public
-    Handle: TObject;      // objeto de transporte (ex.: TsyConnectedClient)
-    Synced: Boolean;      // ja recebeu keyframe e acompanha os deltas
+    Handle: TObject;      // transport object (e.g. TsyConnectedClient)
+    Synced: Boolean;      // has received a keyframe and is following the deltas
     NeedKeyFrame: Boolean;
-    CursorSerial: culong; // ultimo cursor enviado
+    CursorSerial: culong; // last cursor sent
   end;
 
   { TWDCaptureThread }
@@ -48,7 +48,7 @@ type
     FInputLock: TRTLCriticalSection;
     FWake: PRTLEvent;
 
-    // estado X (somente nesta thread)
+    // X state (this thread only)
     FDpy: PDisplay;
     FRoot: TWindow;
     FHasXTest, FHasXFixes: Boolean;
@@ -63,16 +63,20 @@ type
     FCursorMsg: TBytes;
     FCursorSerial: culong;
     FZstd: TWDZstdCompressor;
-    // teclado
+    // keyboard
     FSpareKeycodes: array of TKeyCode;
     FSpareNext: Integer;
     FRemapped: array of record Sym: TKeySym; Code: TKeyCode; end;
     FPressedKeys: array[0..255] of Boolean;
     FPressedButtons: array[0..15] of Boolean;
+    FScr: PScreen;
 
     procedure Log(const S: String);
     function SetupX: Boolean;
     procedure TeardownX;
+    function SetupImage: Boolean;
+    procedure FreeImage;
+    procedure CheckGeometry;
     procedure ProcessInput;
     procedure InjectKey(KeySym: TKeySym; Down: Boolean);
     function KeycodeFor(KeySym: TKeySym): TKeyCode;
@@ -94,6 +98,9 @@ type
     procedure RequestKeyFrame(AHandle: TObject);
     procedure PostInput(const Ev: TWDInputEvent);
     procedure Stop;
+    { Current captured resolution (updated by the capture thread). }
+    property ScreenWidth: Integer read FScreenW;
+    property ScreenHeight: Integer read FScreenH;
 
     property MaxFPS: Integer read FMaxFPS write FMaxFPS;
     property CompressionLevel: Integer read FCompressionLevel write FCompressionLevel;
@@ -173,8 +180,8 @@ var
   i: Integer;
   Ev: TWDInputEvent;
 begin
-  // bloqueia enquanto um envio para este cliente estiver em andamento:
-  // apos retornar, a thread nao toca mais no AHandle.
+  // blocks while a send to this client is in progress:
+  // after returning, the thread no longer touches AHandle.
   EnterCriticalSection(FClientsLock);
   try
     for i := FClients.Count - 1 downto 0 do
@@ -215,6 +222,34 @@ begin
   RTLEventSetEvent(FWake);
 end;
 
+procedure TWDCaptureThread.CheckGeometry;
+var
+  RootRet: TWindow;
+  gx, gy: cint;
+  gw, gh, bw, depth: cuint;
+  i: Integer;
+begin
+  // detects any size change (ours or from an xrandr inside the session)
+  if XGetGeometry(FDpy, FRoot, @RootRet, @gx, @gy, @gw, @gh, @bw, @depth) = 0 then Exit;
+  if (Integer(gw) = FScreenW) and (Integer(gh) = FScreenH) then Exit;
+  FreeImage;
+  FScreenW := gw;
+  FScreenH := gh;
+  if not SetupImage then begin
+    Log('Falha ao recriar a imagem de captura');
+    Terminate;
+    Exit;
+  end;
+  // everyone gets a keyframe with the new size
+  EnterCriticalSection(FClientsLock);
+  try
+    for i := 0 to FClients.Count - 1 do
+      TWDStreamClient(FClients[i]).NeedKeyFrame := True;
+  finally
+    LeaveCriticalSection(FClientsLock);
+  end;
+end;
+
 procedure TWDCaptureThread.PostInput(const Ev: TWDInputEvent);
 begin
   EnterCriticalSection(FInputLock);
@@ -230,12 +265,10 @@ end;
 function TWDCaptureThread.SetupX: Boolean;
 var
   Attr: TXWindowAttributes;
-  Scr: PScreen;
   evb, erb, maj, mn: cint;
   MinKC, MaxKC, PerCode, kc, j: cint;
   Map: PKeySym;
   Empty: Boolean;
-  FrameSize: SizeUInt;
 begin
   Result := False;
   FDpy := FDisplay.OpenConnection;
@@ -245,7 +278,7 @@ begin
   end;
   FRoot := DefaultRootWindow(FDpy);
   XGetWindowAttributes(FDpy, FRoot, @Attr);
-  Scr := Attr.screen;
+  FScr := Attr.screen;
   FScreenW := Attr.width;
   FScreenH := Attr.height;
 
@@ -253,9 +286,44 @@ begin
   if not FHasXTest then Log('Extensao XTEST ausente: entrada desabilitada');
   FHasXFixes := XFixesQueryExtension(FDpy, @evb, @erb);
 
-  // XShm: segmento privado, marcado para remocao assim que anexado
-  FXImg := XShmCreateImage(FDpy, DefaultVisualOfScreen(Scr),
-    DefaultDepthOfScreen(Scr), ZPixmap, nil, @FShm, FScreenW, FScreenH);
+  if not SetupImage then Exit;
+
+  // keycodes without symbols: used for keys outside the layout (accents etc.)
+  XDisplayKeycodes(FDpy, @MinKC, @MaxKC);
+  Map := XGetKeyboardMapping(FDpy, MinKC, MaxKC - MinKC + 1, @PerCode);
+  if Map <> nil then begin
+    for kc := MaxKC downto MinKC do begin
+      Empty := True;
+      for j := 0 to PerCode - 1 do
+        if Map[(kc - MinKC) * PerCode + j] <> NoSymbol then begin
+          Empty := False;
+          Break;
+        end;
+      if Empty then begin
+        SetLength(FSpareKeycodes, Length(FSpareKeycodes) + 1);
+        FSpareKeycodes[High(FSpareKeycodes)] := kc;
+        if Length(FSpareKeycodes) >= 8 then Break;
+      end;
+    end;
+    XFree(Map);
+  end;
+
+  FZstd := TWDZstdCompressor.Create(FCompressionLevel);
+  Log(Format('Captura iniciada %dx%d, XTEST=%s, XFIXES=%s, teclas livres=%d',
+    [FScreenW, FScreenH, BoolToStr(FHasXTest, True), BoolToStr(FHasXFixes, True),
+     Length(FSpareKeycodes)]));
+  Result := True;
+end;
+
+function TWDCaptureThread.SetupImage: Boolean;
+var
+  FrameSize: SizeUInt;
+begin
+  Result := False;
+  // XShm: private segment, marked for removal as soon as it is attached
+  FShm := Default(TXShmSegmentInfo);
+  FXImg := XShmCreateImage(FDpy, DefaultVisualOfScreen(FScr),
+    DefaultDepthOfScreen(FScr), ZPixmap, nil, @FShm, FScreenW, FScreenH);
   if FXImg = nil then begin
     Log('XShmCreateImage falhou');
     Exit;
@@ -286,53 +354,37 @@ begin
   FLast := GetMem(FrameSize);
   FDelta := GetMem(FrameSize);
   FHaveLast := False;
-
-  // keycodes sem simbolo: usados para teclas fora do layout (acentos etc.)
-  XDisplayKeycodes(FDpy, @MinKC, @MaxKC);
-  Map := XGetKeyboardMapping(FDpy, MinKC, MaxKC - MinKC + 1, @PerCode);
-  if Map <> nil then begin
-    for kc := MaxKC downto MinKC do begin
-      Empty := True;
-      for j := 0 to PerCode - 1 do
-        if Map[(kc - MinKC) * PerCode + j] <> NoSymbol then begin
-          Empty := False;
-          Break;
-        end;
-      if Empty then begin
-        SetLength(FSpareKeycodes, Length(FSpareKeycodes) + 1);
-        FSpareKeycodes[High(FSpareKeycodes)] := kc;
-        if Length(FSpareKeycodes) >= 8 then Break;
-      end;
-    end;
-    XFree(Map);
-  end;
-
-  FZstd := TWDZstdCompressor.Create(FCompressionLevel);
-  Log(Format('Captura iniciada %dx%d, XTEST=%s, XFIXES=%s, teclas livres=%d',
-    [FScreenW, FScreenH, BoolToStr(FHasXTest, True), BoolToStr(FHasXFixes, True),
-     Length(FSpareKeycodes)]));
   Result := True;
+end;
+
+procedure TWDCaptureThread.FreeImage;
+begin
+  if Assigned(FXImg) then begin
+    if FShm.shmaddr <> nil then begin
+      XShmDetach(FDpy, @FShm);
+      XSync(FDpy, 0);
+      shmdt(FShm.shmaddr);
+      FShm.shmaddr := nil;
+    end;
+    FXImg^.data := nil;
+    XDestroyImage(FXImg);
+    FXImg := nil;
+  end;
+  FreeMemAndNil(FCur);
+  FreeMemAndNil(FLast);
+  FreeMemAndNil(FDelta);
+  FHaveLast := False;
 end;
 
 procedure TWDCaptureThread.TeardownX;
 begin
   if Assigned(FDpy) then begin
     ReleaseAll;
-    if Assigned(FXImg) then begin
-      if FShm.shmaddr <> nil then begin
-        XShmDetach(FDpy, @FShm);
-        shmdt(FShm.shmaddr);
-      end;
-      FXImg^.data := nil;
-      XDestroyImage(FXImg);
-      FXImg := nil;
-    end;
-    XCloseDisplay(FDpy);
+    FreeImage;
+    TWDVirtualDisplay.CloseConnection(FDpy);
     FDpy := nil;
   end;
-  FreeMemAndNil(FCur);
-  FreeMemAndNil(FLast);
-  FreeMemAndNil(FDelta);
+  FreeImage;
   FreeAndNil(FZstd);
 end;
 
@@ -347,7 +399,7 @@ begin
     if FRemapped[i].Sym = KeySym then Exit(FRemapped[i].Code);
   if Length(FSpareKeycodes) = 0 then Exit(0);
 
-  // remapeia um keycode livre (rotativo) para o keysym pedido
+  // remap a spare keycode (round-robin) to the requested keysym
   Result := FSpareKeycodes[FSpareNext];
   FSpareNext := (FSpareNext + 1) mod Length(FSpareKeycodes);
   for i := High(FRemapped) downto 0 do
@@ -428,7 +480,10 @@ function TWDCaptureThread.CaptureFrame: Boolean;
 var
   Row, LineSize: Integer;
 begin
+  // failure (e.g. the screen changed size between CheckGeometry and here): the
+  // wd_xdisplay error handler absorbs the BadMatch; the next tick adjusts
   Result := XShmGetImage(FDpy, FRoot, FXImg, 0, 0, AllPlanes) <> 0;
+  WDTakeLastXError(FDpy);
   if not Result then Exit;
   LineSize := FScreenW * 4;
   if FXImg^.bytes_per_line = LineSize then
@@ -478,7 +533,7 @@ begin
     Hdr^.RectY := Img^.yhot;
     Hdr^.RawSize := N * 4;
     Dst := @FCursorMsg[WD_HEADER_SIZE];
-    // pixels: ARGB pre-multiplicado em culong (64 bits no x86_64)
+    // pixels: premultiplied ARGB in culong (64 bits on x86_64)
     for i := 0 to N - 1 do begin
       P := Img^.pixels[i];
       A := (P shr 24) and $FF;
@@ -556,8 +611,9 @@ var
   C: TWDStreamClient;
   Tmp: PByte;
 begin
-  if ClientCount = 0 then Exit;   // ninguem assistindo: nao gasta CPU
-  if not CaptureFrame then Exit;
+  if ClientCount = 0 then Exit;   // nobody watching: don't spend CPU
+  CheckGeometry;
+  if Terminated or not CaptureFrame then Exit;
   UpdatePointerAndCursor(PointerMoved);
 
   LineSize := FScreenW * 4;
@@ -611,7 +667,7 @@ begin
         if Length(DeltaMsg) > 0 then
           FSend(C.Handle, DeltaMsg)
         else
-          C.NeedKeyFrame := True; // falha de compressao: ressincroniza
+          C.NeedKeyFrame := True; // compression failure: resync
       end
       else if Length(PtrMsg) > 0 then
         FSend(C.Handle, PtrMsg);
@@ -620,7 +676,7 @@ begin
     LeaveCriticalSection(FClientsLock);
   end;
 
-  // quadro atual vira referencia
+  // current frame becomes the reference
   Tmp := FLast;
   FLast := FCur;
   FCur := Tmp;
@@ -651,7 +707,7 @@ begin
       if Now_ < Next then Continue;
       Interval := 1000 div EnsureRangeInt(FMaxFPS, 1, 120);
       Inc(Next, Interval);
-      if Next < Now_ then Next := Now_ + Interval; // atrasado: nao acumula
+      if Next < Now_ then Next := Now_ + Interval; // running late: don't accumulate
       try
         Tick;
       except

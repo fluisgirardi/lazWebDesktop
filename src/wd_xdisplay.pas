@@ -1,22 +1,22 @@
 unit wd_xdisplay;
 
-{ Gerencia um servidor X virtual (Xvfb por padrao) e os processos da sessao
-  que rodam dentro dele.
+{ Manages a virtual X server (Xvfb by default) and the session processes
+  running inside it.
 
-  - Escolhe um numero de display livre a partir de DisplayBase.
-  - Gera um cookie MIT-MAGIC-COOKIE-1 proprio e um arquivo Xauthority por
-    sessao (o display nao fica aberto para outros usuarios locais).
-  - Processos da sessao rodam em um novo grupo de processos (setsid), assim
-    Stop encerra a arvore inteira.
-  - Isolamento (IsolateEnvironment, padrao True): os apps recebem um ambiente
-    limpo (nada da sessao grafica/SSH/D-Bus do processo servidor vaza), um
-    XDG_RUNTIME_DIR proprio e um dbus-daemon de sessao proprio. Assim apps
-    "instancia unica" (navegadores, gerenciadores de arquivos, terminais KDE/
-    GNOME...) de um usuario nao abrem janelas no desktop de outro.
-  - HomeDir: se definido, vira o HOME dos apps (criado a partir de /etc/skel).
-    Configuracoes, historico, perfis de navegador etc. ficam separados.
-    Obs.: todos continuam rodando com o mesmo usuario do SO; isolamento de
-    permissoes de arquivo exige SystemUser (ver TODO em wd_session). }
+  - Picks a free display number starting at DisplayBase.
+  - Generates its own MIT-MAGIC-COOKIE-1 and an Xauthority file per session
+    (the display is not open to other local users).
+  - Session processes run in a new process group (setsid), so Stop
+    terminates the whole tree.
+  - Isolation (IsolateEnvironment, default True): apps get a clean
+    environment (nothing from the server process's graphical/SSH/D-Bus
+    session leaks in), their own XDG_RUNTIME_DIR and their own session
+    dbus-daemon. This way "single instance" apps (browsers, file managers,
+    KDE/GNOME terminals...) of one user don't open windows on another's desktop.
+  - HomeDir: if set, becomes the apps' HOME (created from /etc/skel).
+    Settings, history, browser profiles etc. are kept apart.
+    Note: everything still runs as the same OS user; file permission
+    isolation requires SystemUser (see the TODO in wd_session). }
 
 {$mode objfpc}{$H+}
 
@@ -35,7 +35,7 @@ type
     FDisplayBase, FDisplayNumber: Integer;
     FXServerCommand, FXServerArgs: String;
     FRuntimeDir: String;
-    FOwnRuntimeDir: Boolean;  // criado por nos: pode ser apagado no Stop
+    FOwnRuntimeDir: Boolean;  // created by us: may be deleted on Stop
     FAuthFile: String;
     FCookie: array[0..15] of Byte;
     FXServer: TProcess;
@@ -47,6 +47,9 @@ type
     FExtraEnv: TStringList;
     FBus: TProcess;
     FBusAddress: String;
+    FCtlDpy: PDisplay;       // control connection (RandR); created modes live as long as it does
+    FCtlLock: TRTLCriticalSection;
+    FMaxWidth, FMaxHeight: Integer;
     procedure ForkSetSid(Sender: TObject);
     function PickDisplayNumber: Integer;
     procedure ReleaseDisplayNumber;
@@ -65,13 +68,22 @@ type
     procedure Stop;
     function Running: Boolean;
     function DisplayName: String;
-    { Abre uma conexao Xlib autenticada com o display virtual. Thread-safe. }
+    { Opens an authenticated Xlib connection to the virtual display. Thread-safe. }
     function OpenConnection: PDisplay;
-    { Executa um comando (via /bin/sh -c) dentro do display virtual. }
+    { Closes a connection opened by OpenConnection. }
+    class procedure CloseConnection(ADpy: PDisplay);
+    { Runs a command (via /bin/sh -c) inside the virtual display. }
     function LaunchApp(const ACommandLine: String;
       AExtraEnv: TStrings = nil): TProcess;
-    { True se ao menos um processo lancado ainda roda. }
+    { True if at least one launched process is still running. }
     function AnyAppRunning: Boolean;
+    { Changes the resolution (RandR) up to MaxWidth x MaxHeight. Thread-safe. }
+    function Resize(AWidth, AHeight: Integer): Boolean;
+    { Current framebuffer size. }
+    procedure CurrentSize(out AWidth, AHeight: Integer);
+    { Xvfb framebuffer size (= limit for Resize). 0 = Width/Height. }
+    property MaxWidth: Integer read FMaxWidth write FMaxWidth;
+    property MaxHeight: Integer read FMaxHeight write FMaxHeight;
 
     property Width: Integer read FWidth write FWidth;
     property Height: Integer read FHeight write FHeight;
@@ -83,28 +95,124 @@ type
     property RuntimeDir: String read FRuntimeDir write FRuntimeDir;
     property AuthFile: String read FAuthFile;
     property LastError: String read FLastError;
-    { Diretorio base onde ficam os runtime dirs das sessoes. }
+    { Base directory holding the sessions' runtime dirs. }
     class function RuntimeBase: String;
-    { Encerra restos de servidores que morreram sem Stop (kill -9, crash,
-      "parar" no depurador): Xvfb, dbus-daemon e apps cujo runtime dir
-      pertence a um PID que nao existe mais. Retorna quantos foram limpos. }
+    { Cleans up leftovers of servers that died without Stop (kill -9, crash,
+      "stop" in the debugger): Xvfb, dbus-daemon and apps whose runtime dir
+      belongs to a PID that no longer exists. Returns how many were cleaned. }
     class function CleanupStale(ALog: TStrings = nil): Integer;
     property IsolateEnvironment: Boolean read FIsolate write FIsolate;
     property HomeDir: String read FHomeDir write FHomeDir;
-    { Variaveis extras (NOME=valor) para todos os apps desta sessao. }
+    { Extra variables (NAME=value) for all apps of this session. }
     property ExtraEnv: TStringList read FExtraEnv;
     property BusAddress: String read FBusAddress;
   end;
 
+{ X errors on WebDesktop connections.
+  The default Xlib handler terminates the process on any error (and GDK's,
+  in an LCL GTK app, aborts). On the first connection we install a handler
+  that records errors from OUR connections and passes the rest on to the
+  previous handler. Activate the server after Application.Initialize (which
+  installs GTK's). }
+function WDTakeLastXError(ADpy: PDisplay): Integer;
+
 implementation
 
 uses
-  wd_utils;
+  wd_utils, wd_xrandr;
+
+var
+  GPrevErrorHandler: TXErrorHandler;
+  GHandlerInstalled: Boolean;
+  GConnections: array of record Dpy: PDisplay; LastError: Integer; end;
+  GConnLock: TRTLCriticalSection;
+
+function WDErrorHandler(dpy: PDisplay; ev: PXErrorEvent): cint; cdecl;
+var
+  i: Integer;
+  Ours: Boolean;
+begin
+  Ours := False;
+  EnterCriticalSection(GConnLock);
+  try
+    for i := 0 to High(GConnections) do
+      if GConnections[i].Dpy = dpy then begin
+        GConnections[i].LastError := ev^.error_code;
+        Ours := True;
+        Break;
+      end;
+  finally
+    LeaveCriticalSection(GConnLock);
+  end;
+  if Ours or (GPrevErrorHandler = nil) then
+    Result := 0
+  else
+    Result := GPrevErrorHandler(dpy, ev);
+end;
+
+procedure RegisterConnection(ADpy: PDisplay);
+begin
+  EnterCriticalSection(GConnLock);
+  try
+    SetLength(GConnections, Length(GConnections) + 1);
+    GConnections[High(GConnections)].Dpy := ADpy;
+    GConnections[High(GConnections)].LastError := 0;
+    if not GHandlerInstalled then begin
+      GPrevErrorHandler := XSetErrorHandler(@WDErrorHandler);
+      GHandlerInstalled := True;
+    end;
+  finally
+    LeaveCriticalSection(GConnLock);
+  end;
+end;
+
+procedure UnregisterConnection(ADpy: PDisplay);
+var
+  i: Integer;
+begin
+  EnterCriticalSection(GConnLock);
+  try
+    for i := 0 to High(GConnections) do
+      if GConnections[i].Dpy = ADpy then begin
+        GConnections[i] := GConnections[High(GConnections)];
+        SetLength(GConnections, Length(GConnections) - 1);
+        Break;
+      end;
+  finally
+    LeaveCriticalSection(GConnLock);
+  end;
+end;
+
+function WDTakeLastXError(ADpy: PDisplay): Integer;
+var
+  i: Integer;
+begin
+  Result := 0;
+  EnterCriticalSection(GConnLock);
+  try
+    for i := 0 to High(GConnections) do
+      if GConnections[i].Dpy = ADpy then begin
+        Result := GConnections[i].LastError;
+        GConnections[i].LastError := 0;
+        Break;
+      end;
+  finally
+    LeaveCriticalSection(GConnLock);
+  end;
+end;
+
+class procedure TWDVirtualDisplay.CloseConnection(ADpy: PDisplay);
+begin
+  if ADpy = nil then Exit;
+  XSync(ADpy, 0);
+  UnregisterConnection(ADpy);
+  XCloseDisplay(ADpy);
+end;
 
 const
-  { Variaveis do processo servidor que os apps herdam no modo isolado.
-    Todo o resto (DBUS_*, SSH_AUTH_SOCK, SESSION_MANAGER, XDG_SESSION_*,
-    WAYLAND_DISPLAY, tokens em variaveis...) fica de fora. }
+  { Server process variables inherited by apps in isolated mode.
+    Everything else (DBUS_*, SSH_AUTH_SOCK, SESSION_MANAGER, XDG_SESSION_*,
+    WAYLAND_DISPLAY, tokens in variables...) is left out. }
   ENV_KEEP: array[0..10] of String = ('PATH', 'LANG', 'LANGUAGE', 'USER',
     'LOGNAME', 'SHELL', 'TZ', 'XDG_DATA_DIRS', 'XDG_CONFIG_DIRS', 'HOSTNAME',
     'HOME');
@@ -113,7 +221,7 @@ const
 
 var
   GXAuthLock: TRTLCriticalSection;
-  GReservedDisplays: TList; // numeros reservados neste processo (como Pointer)
+  GReservedDisplays: TList; // numbers reserved in this process (as Pointer)
 
 { TWDVirtualDisplay }
 
@@ -132,6 +240,7 @@ begin
   InitCriticalSection(FAppsLock);
   FIsolate := True;
   FExtraEnv := TStringList.Create;
+  InitCriticalSection(FCtlLock);
 end;
 
 destructor TWDVirtualDisplay.Destroy;
@@ -139,13 +248,14 @@ begin
   Stop;
   FApps.Free;
   FExtraEnv.Free;
+  DoneCriticalSection(FCtlLock);
   DoneCriticalSection(FAppsLock);
   inherited Destroy;
 end;
 
 procedure TWDVirtualDisplay.ForkSetSid(Sender: TObject);
 begin
-  // executado no processo filho entre fork e exec: apenas syscalls.
+  // runs in the child process between fork and exec: syscalls only.
   fpSetSid;
 end;
 
@@ -211,10 +321,10 @@ var
   end;
 
 begin
-  // formato Xauthority: family, address, number, name, data (big endian u16 + bytes)
+  // Xauthority format: family, address, number, name, data (big endian u16 + bytes)
   S := TFileStream.Create(FAuthFile, fmCreate);
   try
-    W16($FFFF);                          // FamilyWild: casa com qualquer host
+    W16($FFFF);                          // FamilyWild: matches any host
     WStr('');
     WStr(IntToStr(FDisplayNumber));
     WStr(COOKIE_NAME);
@@ -242,7 +352,7 @@ begin
     if FileExists(Format('/tmp/.X11-unix/X%d', [FDisplayNumber])) then begin
       Dpy := OpenConnection;
       if Dpy <> nil then begin
-        XCloseDisplay(Dpy);
+        CloseConnection(Dpy);
         Exit(True);
       end;
     end;
@@ -257,7 +367,7 @@ var
   i: Integer;
 begin
   if (P = nil) or not P.Running then Exit;
-  // processo e lider do proprio grupo (setsid): pid negativo atinge o grupo
+  // the process leads its own group (setsid): a negative pid hits the group
   fpKill(-P.ProcessID, SIGTERM);
   for i := 1 to 40 do begin
     if not P.Running then Exit;
@@ -297,9 +407,14 @@ begin
   FXServer := TProcess.Create(nil);
   FXServer.Executable := '/bin/sh';
   FXServer.Parameters.Add('-c');
-  // exec: o PID do sh vira o do X server; log separado para diagnostico
+  // exec: the sh PID becomes the X server's; separate log for diagnostics
+  // the framebuffer starts at the maximum size; Resize shrinks/grows it via RandR
+  if (FMaxWidth < FWidth) or (FMaxHeight < FHeight) then begin
+    FMaxWidth := FWidth;
+    FMaxHeight := FHeight;
+  end;
   FXServer.Parameters.Add(Format('exec %s :%d -screen 0 %dx%dx%d -auth "%s" %s >"%s" 2>&1',
-    [FXServerCommand, FDisplayNumber, FWidth, FHeight, FDepth, FAuthFile,
+    [FXServerCommand, FDisplayNumber, FMaxWidth, FMaxHeight, FDepth, FAuthFile,
      FXServerArgs, FRuntimeDir + 'xserver.log']));
   FXServer.Options := [];
   FXServer.OnForkEvent := @ForkSetSid;
@@ -315,7 +430,7 @@ begin
   end;
 
   if not WaitReady(10000) then begin
-    // Stop apaga o diretorio de runtime: anexa o log do X ao erro antes
+    // Stop deletes the runtime dir: append the X log to the error first
     with TStringList.Create do
     try
       try
@@ -329,6 +444,14 @@ begin
     Stop;
     Exit;
   end;
+
+  FCtlDpy := OpenConnection;
+  if (FMaxWidth <> FWidth) or (FMaxHeight <> FHeight) then
+    if not Resize(FWidth, FHeight) then begin
+      // no RandR: keep the framebuffer size
+      FWidth := FMaxWidth;
+      FHeight := FMaxHeight;
+    end;
 
   if FIsolate then begin
     ForceDirectories(AppRuntimeDir);
@@ -401,16 +524,16 @@ begin
     if FindFirst(Base + 'webdesktop-*', faDirectory, SR) = 0 then
     try
       repeat
-        // webdesktop-<pid do servidor>-<display>
+        // webdesktop-<server pid>-<display>
         Rest := Copy(SR.Name, Length('webdesktop-') + 1, MaxInt);
         OwnerPid := StrToIntDef(Copy(Rest, 1, Pos('-', Rest) - 1), 0);
         N := StrToIntDef(Copy(Rest, Pos('-', Rest) + 1, MaxInt), -1);
         if (OwnerPid <= 0) or (N < 0) then Continue;
         if (OwnerPid = fpGetPid) or (fpKill(OwnerPid, 0) = 0) or (fpGetErrno = ESysEPERM) then
-          Continue; // dono ainda vivo
+          Continue; // owner still alive
         Dir := Base + SR.Name + '/';
-        // processos que referenciam o diretorio (Xvfb -auth, dbus --address)
-        // ou que o tem no ambiente (apps: XAUTHORITY/XDG_RUNTIME_DIR)
+        // processes that reference the directory (Xvfb -auth, dbus --address)
+        // or have it in their environment (apps: XAUTHORITY/XDG_RUNTIME_DIR)
         Pids.Clear;
         if FindFirst('/proc/*', faDirectory, PR) = 0 then
         try
@@ -472,8 +595,8 @@ var
   Sock: String;
   i: Integer;
 begin
-  // bus de sessao privado; sem ele, o libdbus faria autolaunch por display
-  // (tambem isolado), mas com um daemon que nao seria encerrado no Stop
+  // private session bus; without it libdbus would autolaunch one per display
+  // (also isolated), but with a daemon that Stop would not terminate
   Sock := AppRuntimeDir + '/bus';
   Env := BuildEnvironment;
   try
@@ -503,7 +626,7 @@ begin
     if not FBus.Running then Break;
     Sleep(50);
   end;
-  // dbus-daemon ausente/falhou: segue sem bus proprio
+  // dbus-daemon missing/failed: continue without our own bus
   KillProcessGroup(FBus);
   FreeAndNil(FBus);
 end;
@@ -566,6 +689,16 @@ begin
     LeaveCriticalSection(FAppsLock);
   end;
 
+  EnterCriticalSection(FCtlLock);
+  try
+    if FCtlDpy <> nil then begin
+      CloseConnection(FCtlDpy);
+      FCtlDpy := nil;
+    end;
+  finally
+    LeaveCriticalSection(FCtlLock);
+  end;
+
   if Assigned(FBus) then begin
     KillProcessGroup(FBus);
     FreeAndNil(FBus);
@@ -577,7 +710,7 @@ begin
     FreeAndNil(FXServer);
   end;
 
-  // runtime contem Xauthority, log do X e o XDG_RUNTIME_DIR dos apps
+  // runtime holds Xauthority, the X log and the apps' XDG_RUNTIME_DIR
   if FOwnRuntimeDir then begin
     RemoveTree(FRuntimeDir);
     FRuntimeDir := '';
@@ -605,13 +738,14 @@ end;
 
 function TWDVirtualDisplay.OpenConnection: PDisplay;
 begin
-  // XSetAuthorization e global na Xlib: serializa
+  // XSetAuthorization is global in Xlib: serialize
   EnterCriticalSection(GXAuthLock);
   try
     XSetAuthorization(PChar(COOKIE_NAME), Length(COOKIE_NAME),
       @FCookie[0], SizeOf(FCookie));
     Result := XOpenDisplay(PChar(DisplayName));
     XSetAuthorization(nil, 0, nil, 0);
+    if Result <> nil then RegisterConnection(Result);
   finally
     LeaveCriticalSection(GXAuthLock);
   end;
@@ -659,6 +793,39 @@ begin
   end;
 end;
 
+function TWDVirtualDisplay.Resize(AWidth, AHeight: Integer): Boolean;
+var
+  Err: String;
+begin
+  Result := False;
+  EnterCriticalSection(FCtlLock);
+  try
+    if FCtlDpy = nil then begin
+      FLastError := 'Display nao iniciado';
+      Exit;
+    end;
+    Result := WDResizeScreen(FCtlDpy, AWidth, AHeight, Err);
+    if Result then begin
+      FWidth := AWidth;
+      FHeight := AHeight;
+    end else
+      FLastError := Err;
+  finally
+    LeaveCriticalSection(FCtlLock);
+  end;
+end;
+
+procedure TWDVirtualDisplay.CurrentSize(out AWidth, AHeight: Integer);
+begin
+  EnterCriticalSection(FCtlLock);
+  try
+    AWidth := FWidth;
+    AHeight := FHeight;
+  finally
+    LeaveCriticalSection(FCtlLock);
+  end;
+end;
+
 function TWDVirtualDisplay.AnyAppRunning: Boolean;
 var
   i: Integer;
@@ -675,10 +842,12 @@ end;
 
 initialization
   InitCriticalSection(GXAuthLock);
+  InitCriticalSection(GConnLock);
   GReservedDisplays := TList.Create;
 
 finalization
   GReservedDisplays.Free;
   DoneCriticalSection(GXAuthLock);
+  DoneCriticalSection(GConnLock);
 
 end.

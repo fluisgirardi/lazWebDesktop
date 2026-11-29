@@ -1,17 +1,17 @@
 unit wd_session;
 
-{ Sessoes e gerenciador de sessoes do WebDesktop.
+{ WebDesktop sessions and session manager.
 
-  Cada sessao = 1 display virtual (Xvfb) + processos da sessao + 1 thread de
-  captura/entrada + N clientes WebSocket assistindo.
+  Each session = 1 virtual display (Xvfb) + session processes + 1 capture/
+  input thread + N WebSocket clients watching.
 
-  Regras de concorrencia:
-  - FLock (gerenciador) protege a lista de sessoes e a tabela de conexoes.
-    Quem usa um TWDSession obtido da lista o faz segurando FLock, assim o
-    housekeeping nao libera a sessao no meio do uso.
-  - A sessao e encerrada (Shutdown) FORA do FLock e so depois removida da
-    lista e liberada.
-  - A captura nunca toma FLock (sem inversao de ordem de locks). }
+  Concurrency rules:
+  - FLock (manager) protects the session list and the connection table.
+    Whoever uses a TWDSession taken from the list does so while holding
+    FLock, so housekeeping doesn't free the session in the middle of use.
+  - The session is shut down (Shutdown) OUTSIDE FLock and only then removed
+    from the list and freed.
+  - Capture never takes FLock (no lock-order inversion). }
 
 {$mode objfpc}{$H+}
 
@@ -23,11 +23,20 @@ uses
 type
   TWDSessionState = (ssStarting, ssRunning, ssFailed, ssClosed);
 
-  { Politica de criacao de sessoes:
-    spShared        - um unico desktop compartilhado por todos
-    spPerUser       - um desktop por usuario; reconectar retoma a sessao
-    spPerConnection - um desktop novo a cada conexao }
+  { Session creation policy:
+    spShared        - a single desktop shared by everyone
+    spPerUser       - one desktop per user; reconnecting resumes the session
+    spPerConnection - a new desktop for every connection }
   TWDSessionPolicy = (spShared, spPerUser, spPerConnection);
+
+  { Who sets the desktop resolution:
+    rmFixed         - the server's (or the user's) Width/Height
+    rmClientLogin   - the browser reports it at login (URL ?w=&h= or window
+                      size); it stays fixed afterwards
+    rmClientDynamic - like rmClientLogin, and also follows the browser
+                      window as it is resized (RandR)
+    A Width/Height set for the user (TWDAuthInfo) always pins it. }
+  TWDResolutionMode = (rmFixed, rmClientLogin, rmClientDynamic);
 
   TWDSessionEventKind = (sekStarted, sekFailed, sekClosed, sekClientAttached,
                          sekClientDetached);
@@ -45,7 +54,7 @@ type
   end;
   TWDSessionInfoArray = array of TWDSessionInfo;
 
-  { Abstracao do transporte (implementada pelo TWebDesktopServer). }
+  { Transport abstraction (implemented by TWebDesktopServer). }
   TWDTransport = class
   public
     procedure SendBinary(Client: TObject; const Data: TBytes); virtual; abstract;
@@ -69,38 +78,42 @@ type
     FCreatedAt: TDateTime;
     FIdleSince: QWord;
     FWidth, FHeight: Integer;
+    FFixedSize: Boolean;   // resolution does not follow the client
     FCommand: String;
     FDisplay: TWDVirtualDisplay;
     FCapture: TWDCaptureThread;
     FStarter: TThread;
-    FClients: TList;     // anexados a captura
-    FPending: TList;     // aguardando a sessao iniciar
+    FClients: TList;     // attached to the capture
+    FPending: TList;     // waiting for the session to start
     FLock: TRTLCriticalSection;
     FFailReason: String;
-    FClosing: Boolean;   // protegido pelo FLock do gerenciador
-    FLogoutOnClose: Boolean; // decidido pelo Housekeep
-    FMainApp: TObject;   // TProcess do SessionCommand (pertence ao FDisplay)
-    FTokens: TStringList; // tokens que anexaram clientes (revogados no logout)
-    procedure RunStart;  // executado na thread FStarter
+    FClosing: Boolean;   // protected by the manager's FLock
+    FLogoutOnClose: Boolean; // decided by Housekeep
+    FMainApp: TObject;   // TProcess of SessionCommand (owned by FDisplay)
+    FTokens: TStringList; // tokens that attached clients (revoked on logout)
+    procedure RunStart;  // runs on the FStarter thread
     procedure SendHello(Client: TObject);
     procedure CaptureSend(Client: TObject; const Data: TBytes);
     procedure CaptureLog(const Msg: String);
   public
-    constructor Create(AManager: TWDSessionManager; const AAuth: TWDAuthInfo);
+    constructor Create(AManager: TWDSessionManager; const AAuth: TWDAuthInfo;
+      AReqWidth: Integer = 0; AReqHeight: Integer = 0);
     destructor Destroy; override;
     procedure StartAsync;
     procedure AttachClient(Client: TObject);
     procedure DetachClient(Client: TObject);
     procedure HandleInput(Client: TObject; const Ev: TWDInputEvent);
-    { ALogout: o cliente volta para a tela de login e os tokens usados nesta
-      sessao sao revogados (recarregar a pagina nao recria a sessao). }
+    { ALogout: the client goes back to the login screen and the tokens used in
+      this session are revoked (reloading the page doesn't recreate the session). }
     procedure Shutdown(const AReason: String; ALogout: Boolean = False);
-    { True quando o programa principal (SessionCommand) terminou. }
+    { True when the main program (SessionCommand) has exited. }
     function MainAppExited(out AExitCode: Integer): Boolean;
     function ClientCount: Integer;
     function Info: TWDSessionInfo;
-    { Executa um comando adicional dentro do desktop desta sessao. }
+    { Runs an additional command inside this session's desktop. }
     function LaunchApp(const ACommandLine: String): Boolean;
+    { Resolution request from the client (honors ResolutionMode). }
+    procedure ClientResize(AWidth, AHeight: Integer);
 
     property Id: String read FId;
     property Auth: TWDAuthInfo read FAuth;
@@ -112,7 +125,7 @@ type
     Handle: TObject;
     SessionId: String;
     UserName: String;
-    CanControl: Boolean;  // reservado: conexoes somente-visualizacao
+    CanControl: Boolean;  // reserved: view-only connections
   end;
 
   { TWDSessionManager }
@@ -129,20 +142,23 @@ type
     function FindConnection(Handle: TObject): TWDConnection;
     function RegisterConnectionLocked(Handle: TObject): TWDConnection;
     function FindSessionLocked(const AId: String): TWDSession;
-    function AcquireSessionLocked(const AInfo: TWDAuthInfo; out Err: String): TWDSession;
+    function AcquireSessionLocked(const AInfo: TWDAuthInfo; AReqW, AReqH: Integer;
+      out Err: String; out ACreated: Boolean): TWDSession;
     procedure RemoveAndFree(S: TWDSession);
   public
-    // configuracao (copiada para cada sessao nova)
+    // configuration (copied into each new session)
     Width, Height, Depth: Integer;
     SessionCommand: String;
     XServerCommand, XServerArgs: String;
     DisplayBase: Integer;
-    IsolateSessions: Boolean;          // ambiente/runtime/D-Bus proprios
-    UserHomeBase: String;              // '' = HOME real do processo
+    IsolateSessions: Boolean;          // own environment/runtime/D-Bus
+    UserHomeBase: String;              // '' = the process's real HOME
     MaxFPS, CompressionLevel: Integer;
     Policy: TWDSessionPolicy;
-    MaxSessions: Integer;              // 0 = ilimitado
-    DisconnectTimeoutSec: Integer;     // <0 = nunca encerrar sessao ociosa
+    ResolutionMode: TWDResolutionMode;
+    MaxWidth, MaxHeight: Integer;      // limit for the resolution requested by the client
+    MaxSessions: Integer;              // 0 = unlimited
+    DisconnectTimeoutSec: Integer;     // <0 = never close an idle session
     CloseOnAppExit: Boolean;
     RequireAuth: Boolean;
     AnonymousUser: String;
@@ -152,12 +168,12 @@ type
     procedure Log(const Msg: String);
     procedure Notify(Kind: TWDSessionEventKind; S: TWDSession);
 
-    // chamados pelo transporte
+    // called by the transport
     procedure ClientConnected(Handle: TObject);
     procedure ClientMessage(Handle: TObject; const Msg: String);
     procedure ClientDisconnected(Handle: TObject);
 
-    // administracao
+    // administration
     function Sessions: TWDSessionInfoArray;
     function CloseSession(const AId: String; const AReason: String = ''): Boolean;
     function LaunchInSession(const AId, ACommandLine: String): Boolean;
@@ -197,7 +213,8 @@ end;
 
 { TWDSession }
 
-constructor TWDSession.Create(AManager: TWDSessionManager; const AAuth: TWDAuthInfo);
+constructor TWDSession.Create(AManager: TWDSessionManager; const AAuth: TWDAuthInfo;
+  AReqWidth: Integer; AReqHeight: Integer);
 begin
   inherited Create;
   FManager := AManager;
@@ -214,9 +231,14 @@ begin
 
   FWidth := AAuth.Width;
   FHeight := AAuth.Height;
+  FFixedSize := ((FWidth > 0) and (FHeight > 0)) or (AManager.ResolutionMode = rmFixed);
   if (FWidth <= 0) or (FHeight <= 0) then begin
     FWidth := AManager.Width;
     FHeight := AManager.Height;
+    if not FFixedSize and (AReqWidth > 0) and (AReqHeight > 0) then begin
+      FWidth := EnsureRangeInt(AReqWidth, WD_MIN_WIDTH, AManager.MaxWidth);
+      FHeight := EnsureRangeInt(AReqHeight, WD_MIN_HEIGHT, AManager.MaxHeight);
+    end;
   end;
   FCommand := AAuth.SessionCommand;
   if FCommand = '' then FCommand := AManager.SessionCommand;
@@ -228,6 +250,11 @@ begin
   FDisplay.DisplayBase := AManager.DisplayBase;
   FDisplay.XServerCommand := AManager.XServerCommand;
   FDisplay.XServerArgs := AManager.XServerArgs;
+  if not FFixedSize and (AManager.ResolutionMode = rmClientDynamic) then begin
+    // framebuffer at the maximum size so it can grow later
+    FDisplay.MaxWidth := AManager.MaxWidth;
+    FDisplay.MaxHeight := AManager.MaxHeight;
+  end;
   FDisplay.IsolateEnvironment := AManager.IsolateSessions;
   if AAuth.HomeDir <> '' then
     FDisplay.HomeDir := AAuth.HomeDir
@@ -238,8 +265,8 @@ begin
       FDisplay.HomeDir := IncludeTrailingPathDelimiter(AManager.UserHomeBase) +
         SafeFileName(AAuth.UserName);
   end;
-  // identidade do usuario web para os apps da sessao (o USER/LOGNAME/UID do
-  // SO continuam sendo os do processo servidor)
+  // web user identity for the session's apps (the OS USER/LOGNAME/UID
+  // stay those of the server process)
   if FAuth.UserId = '' then FAuth.UserId := FAuth.UserName;
   FDisplay.ExtraEnv.Values['WEBDESKTOP_USER'] := FAuth.UserName;
   FDisplay.ExtraEnv.Values['WEBDESKTOP_UID'] := FAuth.UserId;
@@ -266,8 +293,8 @@ procedure TWDSession.RunStart;
 var
   i: Integer;
 begin
-  // TODO (multiusuario real): quando FAuth.SystemUser <> '', iniciar Xvfb e a
-  // sessao com as credenciais desse usuario do SO (setuid/PAM/systemd-run).
+  // TODO (real multi-user): when FAuth.SystemUser <> '', start Xvfb and the
+  // session with that OS user's credentials (setuid/PAM/systemd-run).
   if not FDisplay.Start then begin
     FFailReason := 'Falha ao iniciar o display virtual: ' + FDisplay.LastError;
     FManager.Log(FFailReason);
@@ -317,9 +344,10 @@ end;
 procedure TWDSession.SendHello(Client: TObject);
 begin
   FManager.FTransport.SendText(Client, Format(
-    '{"t":"hello","session":"%s","user":"%s","uid":"%s","display":"%s","w":%d,"h":%d}',
+    '{"t":"hello","session":"%s","user":"%s","uid":"%s","display":"%s","w":%d,"h":%d,"resize":%s}',
     [FId, JSONEscape(FAuth.UserName), JSONEscape(FAuth.UserId), FDisplay.DisplayName,
-     FWidth, FHeight]));
+     FWidth, FHeight, BoolToStr(not FFixedSize and
+       (FManager.ResolutionMode = rmClientDynamic), 'true', 'false')]));
 end;
 
 procedure TWDSession.CaptureSend(Client: TObject; const Data: TBytes);
@@ -368,7 +396,7 @@ begin
   finally
     LeaveCriticalSection(FLock);
   end;
-  // garante que a captura nao use mais o Client depois daqui
+  // make sure the capture no longer uses Client after this point
   if Assigned(FCapture) then
     FCapture.RemoveClient(Client);
 end;
@@ -379,8 +407,27 @@ begin
   case Ev.Kind of
     ikRefresh: FCapture.RequestKeyFrame(Client);
     ikMotion, ikButton, ikKey: FCapture.PostInput(Ev);
-    ikResize: ; // TODO: RandR no Xvfb / recriar display com nova resolucao
+    ikResize: ClientResize(Ev.A, Ev.B);
   end;
+end;
+
+procedure TWDSession.ClientResize(AWidth, AHeight: Integer);
+var
+  W, H: Integer;
+begin
+  if FFixedSize or (FManager.ResolutionMode <> rmClientDynamic) then Exit;
+  if (FState <> ssRunning) or (AWidth <= 0) or (AHeight <= 0) then Exit;
+  W := EnsureRangeInt(AWidth, WD_MIN_WIDTH, FManager.MaxWidth);
+  H := EnsureRangeInt(AHeight, WD_MIN_HEIGHT, FManager.MaxHeight);
+  if (W = FWidth) and (H = FHeight) then Exit;
+  // the capture detects the new size and sends a keyframe to every client
+  if FDisplay.Resize(W, H) then begin
+    FWidth := W;
+    FHeight := H;
+    FManager.Log(Format('Sessao %s redimensionada para %dx%d', [FId, W, H]));
+  end else
+    FManager.Log(Format('Sessao %s: falha ao redimensionar para %dx%d: %s',
+      [FId, W, H, FDisplay.LastError]));
 end;
 
 function TWDSession.MainAppExited(out AExitCode: Integer): Boolean;
@@ -399,12 +446,12 @@ begin
     FStarter.WaitFor;
     FreeAndNil(FStarter);
   end;
-  // 1) para a captura: nenhum envio a clientes a partir daqui
+  // 1) stop the capture: no more sends to clients from here on
   if Assigned(FCapture) then begin
     FCapture.Stop;
     FCapture.WaitFor;
   end;
-  // 2) avisa e fecha clientes (sob FLock: DetachClient aguarda, cliente vivo)
+  // 2) notify and close clients (under FLock: DetachClient waits, client alive)
   Msg := '{"t":"bye","reason":"' + JSONEscape(AReason) + '","logout":' +
     BoolToStr(ALogout, 'true', 'false') + '}';
   if ALogout then
@@ -427,7 +474,7 @@ begin
     LeaveCriticalSection(FLock);
   end;
   FreeAndNil(FCapture);
-  // 3) derruba processos e o X virtual (o FDisplay libera o FMainApp)
+  // 3) tear down processes and the virtual X (FDisplay frees FMainApp)
   FMainApp := nil;
   if Assigned(FDisplay) then
     FDisplay.Stop;
@@ -481,6 +528,9 @@ begin
   XServerCommand := 'Xvfb';
   XServerArgs := '-nolisten tcp -noreset';
   DisplayBase := 100;
+  ResolutionMode := rmClientDynamic;
+  MaxWidth := 3840;
+  MaxHeight := 2160;
   IsolateSessions := True;
   MaxFPS := 20;
   CompressionLevel := 1;
@@ -533,13 +583,14 @@ begin
 end;
 
 function TWDSessionManager.AcquireSessionLocked(const AInfo: TWDAuthInfo;
-  out Err: String): TWDSession;
+  AReqW, AReqH: Integer; out Err: String; out ACreated: Boolean): TWDSession;
 var
   i: Integer;
   S: TWDSession;
 begin
   Err := '';
   Result := nil;
+  ACreated := False;
   if Policy in [spShared, spPerUser] then
     for i := 0 to FSessions.Count - 1 do begin
       S := TWDSession(FSessions[i]);
@@ -552,7 +603,8 @@ begin
     Err := 'Limite de sessoes atingido';
     Exit;
   end;
-  Result := TWDSession.Create(Self, AInfo);
+  Result := TWDSession.Create(Self, AInfo, AReqW, AReqH);
+  ACreated := True;
   FSessions.Add(Result);
   Result.StartAsync;
 end;
@@ -569,7 +621,7 @@ end;
 
 procedure TWDSessionManager.ClientConnected(Handle: TObject);
 begin
-  // idempotente: ClientMessage pode ter registrado a conexao antes
+  // idempotent: ClientMessage may have registered the connection first
   EnterCriticalSection(FLock);
   try
     RegisterConnectionLocked(Handle);
@@ -585,21 +637,21 @@ var
   S: TWDSession;
   Info: TWDAuthInfo;
   Err: String;
-  Attached: Boolean;
+  Attached, Created: Boolean;
 begin
   if not ParseInputMessage(Msg, Ev) then Exit;
   Attached := False;
   S := nil;
   EnterCriticalSection(FLock);
   try
-    // O transporte esvazia a fila de mensagens de uma vez, entao a 1a
-    // mensagem de um cliente pode chegar antes do aviso de conexao. Como a
-    // mensagem sempre e processada antes do OnTerminate do cliente, um handle
-    // desconhecido aqui e um cliente vivo: registra.
+    // The transport drains the message queue in one go, so a client's 1st
+    // message may arrive before the connect notification. Since the
+    // message is always processed before the client's OnTerminate, an unknown
+    // handle here is a live client: register it.
     C := RegisterConnectionLocked(Handle);
 
     if C.SessionId = '' then begin
-      // conexao ainda nao autenticada: so aceita 'a <token>'
+      // connection not authenticated yet: only accepts 'a <token>'
       if Ev.Kind <> ikAuth then Exit;
       if RequireAuth then begin
         if not FTokens.Validate(Ev.Text, Info) then begin
@@ -613,7 +665,7 @@ begin
           Info.UserName := AnonymousUser;
         end;
       end;
-      S := AcquireSessionLocked(Info, Err);
+      S := AcquireSessionLocked(Info, Ev.A, Ev.B, Err, Created);
       if S = nil then begin
         FTransport.SendText(Handle, '{"t":"error","msg":"' + JSONEscape(Err) + '"}');
         FTransport.CloseClient(Handle);
@@ -624,6 +676,8 @@ begin
       if Ev.Text <> '' then S.FTokens.Add(Ev.Text);
       S.AttachClient(Handle);
       Attached := True;
+      // reconnecting to an existing session: adopt the current window size
+      if not Created then S.ClientResize(Ev.A, Ev.B);
       Log(Format('Cliente de "%s" anexado a sessao %s', [Info.UserName, S.Id]));
     end else begin
       S := FindSessionLocked(C.SessionId);
@@ -677,7 +731,7 @@ end;
 
 procedure TWDSessionManager.RemoveAndFree(S: TWDSession);
 begin
-  // S ja passou por Shutdown (fora do lock)
+  // S has already gone through Shutdown (outside the lock)
   EnterCriticalSection(FLock);
   try
     FSessions.Remove(S);
@@ -749,8 +803,8 @@ begin
               ToClose.AddObject('O servidor X da sessao terminou', S);
             end
             else if CloseOnAppExit and S.MainAppExited(Code) then begin
-              // so o programa principal conta: apps abertos depois (via
-              // LaunchInSession ou pelo proprio usuario) morrem junto
+              // only the main program counts: apps opened later (via
+              // LaunchInSession or by the user) die with it
               S.FLogoutOnClose := True;
               ToClose.AddObject(Format('O programa foi encerrado (codigo %d)', [Code]), S);
             end
@@ -771,7 +825,7 @@ begin
     for i := 0 to ToClose.Count - 1 do begin
       S := TWDSession(ToClose.Objects[i]);
       Log(Format('Encerrando sessao %s: %s', [S.Id, ToClose[i]]));
-      // fim do programa/X = logout; ociosa/falha nao: o login continua valido
+      // program/X exit = logout; idle/failure is not: the login stays valid
       S.Shutdown(ToClose[i], S.FLogoutOnClose);
       RemoveAndFree(S);
     end;

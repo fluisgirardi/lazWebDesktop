@@ -75,6 +75,10 @@
         <UnitName Value="wd_utils"/>
       </Item>
       <Item>
+        <Filename Value="src/wd_xrandr.pas"/>
+        <UnitName Value="wd_xrandr"/>
+      </Item>
+      <Item>
         <Filename Value="src/wd_clientfiles.inc"/>
         <Type Value="Include"/>
       </Item>

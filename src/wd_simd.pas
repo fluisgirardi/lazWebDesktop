@@ -16,7 +16,7 @@ function  MemSumAuto(Src: Pointer; Count: SizeUInt):QWord;
 //procedure FlipVertical_AVX2(Dst, Src: PByte; Width, Height, LineSize: SizeInt);
 procedure SwapRB_SetA(data: PByte; size: NativeInt; AlphaValue:Byte = 255);
 
-// variantes expostas para testes/benchmark
+// variants exposed for tests/benchmarks
 procedure SwapRB_SetA_Scalar(data: PByte; size: NativeInt; AlphaValue:Byte = 255);
 {$ifdef CPUX86_64}
 procedure SwapRB_SetA_SSE2(data: PByte; size: NativeInt; AlphaValue:Byte = 255);
@@ -58,9 +58,9 @@ end;
 // XOR PROCs
 ////////////////////////////////////////////////////////////////////////////////
 
-{ Variantes escalares: processam o maior multiplo do tamanho do bloco,
-  avancam Dst/Src e deixam em Count o resto (bytes nao processados).
-  Obs.: nada de variaveis locais inicializadas (seriam estaticas em FPC). }
+{ Scalar variants: process the largest multiple of the block size,
+  advance Dst/Src and leave the remainder (unprocessed bytes) in Count.
+  Note: no initialized local variables (they would be static in FPC). }
 
 procedure MemXor_8bits(var Dst, Src: Pointer; var Count: SizeUInt);
 var
@@ -118,40 +118,40 @@ end;
 procedure MemXor_SSE2(var Dst, Src: Pointer; var Count: SizeUInt);
 assembler; nostackframe;
 asm
-  // Entradas:
+  // Inputs:
   //   rdi = @Dst
   //   rsi = @Src
   //   rdx = @Count
 
   push rbx
-  mov     rax, [rdi]        // Dst = conteúdo de @Dst
-  mov     rbx, [rsi]        // Src = conteúdo de @Src
-  mov     rcx, [rdx]        // Count = número de bytes a processar
+  mov     rax, [rdi]        // Dst = contents of @Dst
+  mov     rbx, [rsi]        // Src = contents of @Src
+  mov     rcx, [rdx]        // Count = number of bytes to process
 
-  shr     rcx, 4            // divide Count / 16 = número de blocos SSE2 (16 bytes)
-  jz      @remainder        // se menor que 16 bytes, pula para resto
+  shr     rcx, 4            // Count / 16 = number of SSE2 blocks (16 bytes)
+  jz      @remainder        // fewer than 16 bytes: jump to the remainder
 
 @loop:
-  movdqu  xmm0, [rax]       // lê 16 bytes de Dst (não alinhado)
-  movdqu  xmm1, [rbx]       // le 16 bytes de Src (SSE legado exige alinhamento
-  pxor    xmm0, xmm1        // em operando de memoria: carrega antes com movdqu)
-  movdqu  [rax], xmm0       // grava resultado em Dst
-  add     rax, 16           // avança ponteiros
+  movdqu  xmm0, [rax]       // read 16 bytes from Dst (unaligned)
+  movdqu  xmm1, [rbx]       // read 16 bytes from Src (legacy SSE requires alignment
+  pxor    xmm0, xmm1        // for a memory operand: load it first with movdqu)
+  movdqu  [rax], xmm0       // store the result in Dst
+  add     rax, 16           // advance pointers
   add     rbx, 16
   dec     rcx
-  jnz     @loop             // repete até terminar blocos
+  jnz     @loop             // repeat until all blocks are done
 
 @remainder:
-  // trata os bytes restantes (< 16)
+  // handle the remaining bytes (< 16)
   mov     rcx, [rdx]
   and     rcx, 15           // rcx = Count mod 16
   push    rdx
-  jz      @done             // nenhum resto → termina
+  jz      @done             // no remainder -> done
 
 @tail:
-  mov     dl, [rax]         // lê 1 byte de Dst
-  xor     dl, [rbx]         // faz XOR com Src
-  mov     [rax], dl         // grava de volta
+  mov     dl, [rax]         // read 1 byte from Dst
+  xor     dl, [rbx]         // XOR with Src
+  mov     [rax], dl         // write it back
   inc     rax
   inc     rbx
   dec     rcx
@@ -159,10 +159,10 @@ asm
 
 @done:
   pop     rdx
-  // atualiza ponteiros e contador
-  mov     [rdi], rax        // salva novo Dst
-  mov     [rsi], rbx        // salva novo Src
-  mov     [rdx], rcx        // Salva contagem restante.
+  // update pointers and counter
+  mov     [rdi], rax        // store new Dst
+  mov     [rsi], rbx        // store new Src
+  mov     [rdx], rcx        // store remaining count.
 
   pop     rbx
 end;
@@ -170,62 +170,62 @@ end;
 procedure MemXor_AVX2(var Dst, Src: Pointer; var Count: SizeUInt);
 assembler; nostackframe;
 asm
-    // Entrada:
-    //   [rdi] → Dst (ponteiro destino)
-    //   [rsi] → Src (ponteiro origem)
-    //   [rdx] → Count (tamanho em bytes)
+    // Input:
+    //   [rdi] -> Dst (destination pointer)
+    //   [rsi] -> Src (source pointer)
+    //   [rdx] -> Count (size in bytes)
     //
-    // Saída:
-    //   [rdi], [rsi], [rdx] atualizados após o processamento
+    // Output:
+    //   [rdi], [rsi], [rdx] updated after processing
 
     push rbx
     mov     rax, [rdi]        // Dst
     mov     rbx, [rsi]        // Src
-    mov     rcx, [rdx]        // Count (em bytes)
+    mov     rcx, [rdx]        // Count (in bytes)
 
     cmp     rcx, 32
-    jb      @tail             // se menor que 32 bytes, pula direto pro tail
+    jb      @tail             // fewer than 32 bytes: go straight to the tail
 
     // ----------------------------------------------------------
-    // Loop principal AVX2 - processa blocos de 32 bytes
+    // AVX2 main loop - processes 32-byte blocks
     // ----------------------------------------------------------
-    shr     rcx, 5            // divide por 32 → número de blocos
+    shr     rcx, 5            // divide by 32 -> number of blocks
 @loop:
-    vmovdqu ymm0, [rax]       // carrega 32 bytes de Dst
-    vpxor   ymm0, ymm0, [rbx] // XOR com Src
-    vmovdqu [rax], ymm0       // grava de volta em Dst
+    vmovdqu ymm0, [rax]       // load 32 bytes from Dst
+    vpxor   ymm0, ymm0, [rbx] // XOR with Src
+    vmovdqu [rax], ymm0       // write back to Dst
     add     rax, 32
     add     rbx, 32
     dec     rcx
     jnz     @loop
 
     // ----------------------------------------------------------
-    // Tail (restante menor que 32 bytes)
+    // Tail (remainder smaller than 32 bytes)
     // ----------------------------------------------------------
 @tail:
     mov     rcx, [rdx]        // Count total
-    and     rcx, 31           // Count % 32 → bytes restantes
-    push    rdx               //salva rdx
-    jz      @done             // se não há resto, encerra
+    and     rcx, 31           // Count % 32 -> remaining bytes
+    push    rdx               //save rdx
+    jz      @done             // no remainder: done
 
 @tail_loop:
-    mov     dl, [rbx]         // lê 1 byte de Src
-    xor     [rax], dl         // aplica XOR sobre Dst
-    inc     rax               // avança Dst
-    inc     rbx               // avança Src
-    dec     rcx               // decrementa contador de tail
-    jnz     @tail_loop        // repete até zerar
+    mov     dl, [rbx]         // read 1 byte from Src
+    xor     [rax], dl         // XOR it into Dst
+    inc     rax               // advance Dst
+    inc     rbx               // advance Src
+    dec     rcx               // decrement tail counter
+    jnz     @tail_loop        // repeat until zero
 
     // ----------------------------------------------------------
-    // Atualização de ponteiros e contador
+    // Update pointers and counter
     // ----------------------------------------------------------
 @done:
     pop     rdx
-    mov     [rdi], rax        // atualiza Dst (posição final)
-    mov     [rsi], rbx        // atualiza Src (posição final)
+    mov     [rdi], rax        // update Dst (final position)
+    mov     [rsi], rbx        // update Src (final position)
     mov     [rdx], rcx
 
-    vzeroupper                // limpa partes altas YMM → evita penalidade AVX/SSE
+    vzeroupper                // clear upper YMM halves -> avoids the AVX/SSE transition penalty
     pop     rbx
 end;
 
@@ -235,43 +235,43 @@ end;
 procedure MemXor_NEON(var Dst, Src: Pointer; var Count: SizeUInt);
 assembler; nostackframe;
 asm
-  // Registros de entrada (endereços dos vars):
+  // Input registers (addresses of the vars):
   //   x0 = &DstVar
   //   x1 = &SrcVar
   //   x2 = &CountVar
   //
-  // Vamos carregar o conteúdo:
+  // Load the contents:
   ldr     x3, [x0]           ; x3 := Dst (ponteiro destino)
   ldr     x4, [x1]           ; x4 := Src (ponteiro origem)
   ldr     x5, [x2]           ; x5 := Count (nº de bytes)
 
-  // Se Count < 16, pula direto para tail (tratamento escalar)
+  // If Count < 16, jump straight to the tail (scalar handling)
   cmp     x5, #16
   blt     @tail
 
-  // preparar contador de blocos: nBlocks = Count >> 4  (16 bytes por bloco)
+  // block counter: nBlocks = Count >> 4  (16 bytes per block)
   lsr     x6, x5, #4         ; x6 := Count div 16
 
 @loop:
-  // carregar 16 bytes de Src e 16 bytes de Dst (sem post-increment)
+  // load 16 bytes from Src and 16 bytes from Dst (no post-increment)
   ld1     {v0.16b}, [x4]     ; v0 = src[0..15]
   ld1     {v1.16b}, [x3]     ; v1 = dst[0..15]
 
-  // realizar XOR vetorial: v2 = v1 XOR v0  (dst XOR src)
+  // vector XOR: v2 = v1 XOR v0  (dst XOR src)
   eor     v2.16b, v1.16b, v0.16b
 
-  // armazenar resultado em Dst
+  // store the result in Dst
   st1     {v2.16b}, [x3]     ; dst[0..15] := v2
 
-  // avançar ponteiros em 16 bytes para o próximo bloco
+  // advance pointers by 16 bytes to the next block
   add     x4, x4, #16        ; src += 16
   add     x3, x3, #16        ; dst += 16
 
-  // decrementar contador de blocos e repetir se necessário
+  // decrement the block counter and repeat if needed
   subs    x6, x6, #1
   bne     @loop
 
-  // agora processa o tail (Count % 16)
+  // now process the tail (Count % 16)
 @tail:
   and     x6, x5, #15        ; x6 := Count % 16 (bytes restantes)
   cbz     x6, @done          ; se 0 resto, terminar
@@ -285,15 +285,15 @@ asm
   bne     @tail_loop
 
 @done:
-  // grava de volta os ponteiros atualizados nos vars passados por referência
+  // write the updated pointers back to the by-reference vars
   str     x3, [x0]           ; grava Dst atual (ponteiro final)
   str     x4, [x1]           ; grava Src atual (ponteiro final)
 
-  // atualiza Count := Count % 16 e grava de volta
+  // update Count := Count % 16 and write it back
   and     x5, x5, #15
   str     x5, [x2]
 
-  // retorna (R0..R7 não precisam ser restaurados aqui — nostackframe)
+  // return (R0..R7 need not be restored here - nostackframe)
 end;
 {$ENDIF}
 
@@ -301,8 +301,8 @@ end;
 // SUM PROCs
 ////////////////////////////////////////////////////////////////////////////////
 
-{ Todas as variantes retornam a soma dos BYTES (mesma semantica do psadbw);
-  a captura so depende de "soma = 0 <=> todos os bytes = 0". }
+{ Every variant returns the sum of the BYTES (same semantics as psadbw);
+  the capture only relies on "sum = 0 <=> all bytes = 0". }
 
 function MemSum_8bits(var Src: Pointer; var Count: SizeUInt):QWord;
 var
@@ -320,7 +320,7 @@ end;
 
 function SumBytesOf(V: QWord): QWord; inline;
 begin
-  // soma os 8 bytes de V em paralelo (SWAR)
+  // sums the 8 bytes of V in parallel (SWAR)
   V := (V and $00FF00FF00FF00FF) + ((V shr 8) and $00FF00FF00FF00FF);
   V := (V and $0000FFFF0000FFFF) + ((V shr 16) and $0000FFFF0000FFFF);
   Result := (V and $00000000FFFFFFFF) + (V shr 32);
@@ -379,18 +379,18 @@ asm
   mov     rbx, [rdi]          // RBX = Src
   mov     rcx, [rsi]          // RCX = Count
 
-  pxor    xmm0, xmm0          // acumulador SSE2
-  pxor    xmm7, xmm7          // zero constante
-  xor     rax, rax            // acumulador final
+  pxor    xmm0, xmm0          // SSE2 accumulator
+  pxor    xmm7, xmm7          // constant zero
+  xor     rax, rax            // final accumulator
 
   cmp     rcx, 16
   jb      @Resto
 
 @Loop16:
-  movdqu  xmm1, [rbx]         // lê 16 bytes
-  psadbw  xmm1, xmm7          // soma [0..7] e [8..15]
+  movdqu  xmm1, [rbx]         // read 16 bytes
+  psadbw  xmm1, xmm7          // sum [0..7] and [8..15]
 
-  paddq   xmm0, xmm1          // acumula em xmm0 (dois QWORDs)
+  paddq   xmm0, xmm1          // accumulate into xmm0 (two QWORDs)
 
   add     rbx, 16
   sub     rcx, 16
@@ -398,13 +398,13 @@ asm
   jae     @Loop16
 
 @ReduceXMM0:
-  // xmm0 contém: [HighQword | LowQword]
-  // Queremos: RAX = LowQword + HighQword
+  // xmm0 holds: [HighQword | LowQword]
+  // We want: RAX = LowQword + HighQword
 
-  movdqa  xmm2, xmm0          // cópia
-  psrldq  xmm2, 8             // move HighQword para posição de LowQword
-  paddq   xmm0, xmm2          // xmm0.low = soma das duas metades
-  movq    rax, xmm0           // extrai o QWORD final
+  movdqa  xmm2, xmm0          // copy
+  psrldq  xmm2, 8             // move HighQword into the LowQword position
+  paddq   xmm0, xmm2          // xmm0.low = sum of both halves
+  movq    rax, xmm0           // extract the final QWORD
 
 @Resto:
   test    rcx, rcx
@@ -418,8 +418,8 @@ asm
   jnz     @Small
 
 @Done:
-  mov     [rdi], rbx          // devolve Src atualizado
-  mov     [rsi], rcx          // devolve Count restante (idealmente 0)
+  mov     [rdi], rbx          // return the updated Src
+  mov     [rsi], rcx          // return the remaining Count (ideally 0)
 
   pop     r12
   pop     rbx
@@ -440,7 +440,7 @@ asm
 
   // accumulator ymm0 = 0
   vpxor   ymm0, ymm0, ymm0
-  vpxor   ymm7, ymm7, ymm7    // ymm7 = zero (constante)
+  vpxor   ymm7, ymm7, ymm7    // ymm7 = zero (constant)
 
   // main loop: process 64 bytes per iteration using two ymm loads
   cmp     rcx, 64
@@ -534,7 +534,7 @@ function MemSum_NEON(var Src: Pointer; var Count: SizeUInt): QWord;
 {$ENDIF}
 
 ////////////////////////////////////////////////////////////////////////////////
-{=== Funcoes inverter R <-> B e A:=255 ========================================}
+{=== Swap R <-> B and set A:=255 ============================================}
 ////////////////////////////////////////////////////////////////////////////////
 
 procedure SwapRB_SetA_Scalar(data: PByte; size: NativeInt; AlphaValue:Byte = 255);
@@ -556,12 +556,12 @@ begin
 end;
 
 {$ifdef CPUX86_64}
-{ BGRX -> RGBA com A := AlphaValue. Rotinas assembler puras (ABI SysV):
+{ BGRX -> RGBA with A := AlphaValue. Pure assembler routines (SysV ABI):
   rdi = data, rsi = size (bytes), dl = AlphaValue.
-  Pixel como dword LE: 0xXXRRGGBB -> 0xAABBGGRR
+  Pixel as an LE dword: 0xXXRRGGBB -> 0xAABBGGRR
   out = (p and $FF00) or ((p shr 16) and $FF) or ((p and $FF) shl 16) or (A shl 24)
-  Usa so instrucoes SSE2 / AVX2 de fato (sem pshufb = SSSE3) e nenhuma
-  constante em memoria (sem requisitos de alinhamento). }
+  Uses only genuine SSE2 / AVX2 instructions (no pshufb = SSSE3) and no
+  constants in memory (no alignment requirements). }
 
 procedure SwapRB_SetA_SSE2(data: PByte; size: NativeInt; AlphaValue:Byte = 255);
 assembler; nostackframe;
@@ -572,13 +572,13 @@ asm
   pshufd xmm5, xmm5, 0         // alpha
   mov    eax, $FF00
   movd   xmm6, eax
-  pshufd xmm6, xmm6, 0         // mascara G
+  pshufd xmm6, xmm6, 0         // G mask
   mov    eax, $FF
   movd   xmm7, eax
-  pshufd xmm7, xmm7, 0         // mascara byte baixo
+  pshufd xmm7, xmm7, 0         // low byte mask
 
   mov    rcx, rsi
-  shr    rcx, 4                // blocos de 16 bytes
+  shr    rcx, 4                // 16-byte blocks
   jz     @tail
 @loop:
   movdqu xmm0, [rdi]
@@ -601,7 +601,7 @@ asm
 @tail:
   mov    rcx, rsi
   and    rcx, 15
-  shr    rcx, 2                // pixels restantes
+  shr    rcx, 2                // remaining pixels
   jz     @done
 @tloop:
   mov    eax, [rdi]
@@ -631,13 +631,13 @@ asm
   vpbroadcastd ymm5, xmm5      // alpha
   mov    eax, $FF00
   vmovd  xmm6, eax
-  vpbroadcastd ymm6, xmm6      // mascara G
+  vpbroadcastd ymm6, xmm6      // G mask
   mov    eax, $FF
   vmovd  xmm7, eax
-  vpbroadcastd ymm7, xmm7      // mascara byte baixo
+  vpbroadcastd ymm7, xmm7      // low byte mask
 
   mov    rcx, rsi
-  shr    rcx, 5                // blocos de 32 bytes
+  shr    rcx, 5                // 32-byte blocks
   jz     @tail
 @loop:
   vmovdqu ymm0, [rdi]
@@ -682,7 +682,7 @@ end;
 
 
 ////////////////////////////////////////////////////////////////////////////////
-{=== Funcoes para fazer flip vertical =========================================}
+{=== Vertical flip ===========================================================}
 ////////////////////////////////////////////////////////////////////////////////
 
 //{$IFDEF CPUX86_64}
@@ -696,19 +696,19 @@ end;
 //  // r8  = LineSize
 //
 //  mov r9, rcx                 // r9 = Height
-//  dec r9                      // último índice (Height-1)
-//  imul r9, r8                 // r9 = (Height-1)*LineSize -> offset inicial
+//  dec r9                      // last index (Height-1)
+//  imul r9, r8                 // r9 = (Height-1)*LineSize -> initial offset
 //
 //@NextLine:
-//  mov r10, r8                 // r10 = contador de bytes por linha
-//  lea r11, [rsi + r9]         // r11 = ponteiro da linha src correspondente (de baixo pra cima)
-//  mov r12, rdi                // r12 = ponteiro destino da linha top-down
+//  mov r10, r8                 // r10 = bytes-per-line counter
+//  lea r11, [rsi + r9]         // r11 = matching src line pointer (bottom-up)
+//  mov r12, rdi                // r12 = destination line pointer (top-down)
 //
 //@CopyLoop:
 //  cmp r10, 128
 //  jb @Tail
 //
-//  // Unroll x4 — 4 × 32 B = 128 bytes
+//  // Unroll x4 - 4 x 32 B = 128 bytes
 //  vmovdqu ymm0,  [r11]
 //  vmovdqu ymm1,  [r11 + 32]
 //  vmovdqu ymm2,  [r11 + 64]
@@ -740,7 +740,7 @@ end;
 //  cmp r10, 0
 //  je @Next
 //
-//  // copiar byte-a-byte o resto (≤31 bytes)
+//  // copy the rest byte by byte (<=31 bytes)
 //@BLoop:
 //  mov al, [r11]
 //  mov [r12], al
@@ -750,8 +750,8 @@ end;
 //  jnz @BLoop
 //
 //@Next:
-//  add rdi, r8       // próxima linha destino (top-down)
-//  sub r9, r8        // próxima linha origem (bottom-up)
+//  add rdi, r8       // next destination line (top-down)
+//  sub r9, r8        // next source line (bottom-up)
 //  dec rcx
 //  jnz @NextLine
 //
@@ -761,7 +761,7 @@ end;
 //{$ENDIF}
 
 ////////////////////////////////////////////////////////////////////////////////
-{=== Funcoes para mover dados SIMD ============================================}
+{=== SIMD data move ==========================================================}
 ////////////////////////////////////////////////////////////////////////////////
 
 //procedure MemMoveSIMD(Dst, Src: Pointer; Count: SizeInt);
@@ -789,29 +789,29 @@ end;
 //  // rdi = dst, rsi = src, rdx = count
 //
 //  test rdx, rdx
-//  jz @Done                // nada a fazer
+//  jz @Done                // nothing to do
 //
 //  //-----------------------------------------
-//  // Ajustar ambos ponteiros para o FINAL
+//  // Point both pointers at the END
 //  //-----------------------------------------
-//  lea rsi, [rsi + rdx - 1]       // src -> ultimo byte
-//  lea rdi, [rdi + rdx - 1]       // dst -> ultimo byte
+//  lea rsi, [rsi + rdx - 1]       // src -> last byte
+//  lea rdi, [rdi + rdx - 1]       // dst -> last byte
 //
 //  //-----------------------------------------
-//  // Cópia com blocos de 32 bytes (AVX2)
+//  // Copy in 32-byte blocks (AVX2)
 //  //-----------------------------------------
 //  cmp rdx, 32
-//  jb @Tail                       // menos que 32 bytes? vai pro tail
+//  jb @Tail                       // fewer than 32 bytes? go to the tail
 //
 //@Loop32:
-//  // mover rsi e rdi de 32 bytes para trás
+//  // move rsi and rdi 32 bytes back
 //  sub rsi, 31
 //  sub rdi, 31
 //
 //  vmovdqu ymm0, [rsi]
 //  vmovdqu [rdi], ymm0
 //
-//  sub rsi, 1      // equivalente a rsi -= 32
+//  sub rsi, 1      // equivalent to rsi -= 32
 //  sub rdi, 1
 //  sub rdx, 32
 //  cmp rdx, 32
@@ -819,7 +819,7 @@ end;
 //
 //@Tail:
 //  //-----------------------------------------
-//  // Tail COPY (sempre backward)
+//  // Tail COPY (always backward)
 //  //-----------------------------------------
 //  test rdx, rdx
 //  jz @Done
@@ -884,20 +884,20 @@ end;
 //{$ENDIF}
 
 ////////////////////////////////////////////////////////////////////////////////
-{=== Detecta instruções em tempo de execução ===============================}
+{=== Runtime instruction detection ========================================}
 ////////////////////////////////////////////////////////////////////////////////
 
 {$IFDEF CPUX86_64}
-{ Deteccao de AVX2: precisa da instrucao (CPUID.7.0:EBX[5]) E do suporte do
-  SO ao estado YMM (CPUID.1:ECX OSXSAVE+AVX e XGETBV(0) bits 1,2).
-  cpuid sobrescreve RBX (callee-saved): salvar sempre; nunca usar inline. }
+{ AVX2 detection: needs the instruction (CPUID.7.0:EBX[5]) AND OS support
+  for the YMM state (CPUID.1:ECX OSXSAVE+AVX and XGETBV(0) bits 1,2).
+  cpuid clobbers RBX (callee-saved): always save it; never use inline. }
 function DetectAVX2: Boolean; assembler; nostackframe;
 asm
   push   rbx
   xor    eax, eax
   cpuid
   cmp    eax, 7
-  jb     @no                      // folha 7 indisponivel
+  jb     @no                      // leaf 7 unavailable
   mov    eax, 1
   cpuid
   and    ecx, $18000000           // OSXSAVE (27) + AVX (28)
@@ -906,7 +906,7 @@ asm
   xor    ecx, ecx
   xgetbv                          // edx:eax = XCR0
   and    eax, 6
-  cmp    eax, 6                   // SO salva XMM e YMM
+  cmp    eax, 6                   // OS saves XMM and YMM
   jne    @no
   mov    eax, 7
   xor    ecx, ecx
@@ -922,7 +922,7 @@ asm
 end;
 
 var
-  GHasAVX2: Boolean = False;  // definido na initialization
+  GHasAVX2: Boolean = False;  // set in initialization
 
 function CPUHasAVX2: Boolean; inline;
 begin
@@ -931,7 +931,7 @@ end;
 
 function CPUHasSSE2: Boolean; inline;
 begin
-  Result := True; // SSE2 faz parte da base do x86_64
+  Result := True; // SSE2 is part of the x86_64 baseline
 end;
 {$ENDIF}
 
@@ -941,14 +941,14 @@ begin
   {$IFDEF FPC_HAS_NEON}
   Result := True;
   {$ELSE}
-  // pode testar via /proc/cpuinfo ou getauxval(AT_HWCAP)
-  Result := FileExists('/proc/self/auxv'); // simplificado
+  // could check /proc/cpuinfo or getauxval(AT_HWCAP)
+  Result := FileExists('/proc/self/auxv'); // simplified
   {$ENDIF}
 end;
 {$ENDIF}
                                                                                 
 {///////////////////////////////////////////////////////////////////////////////
- === Inicialização dinâmica ===============================================
+ === Dynamic initialization =================================================
 ///////////////////////////////////////////////////////////////////////////////}
 
 procedure InitMemOps;
@@ -960,7 +960,7 @@ begin
     OpList.Sorted:=true;
   end;
 
-  //nao otimizados, disponiveis em qualquer arquitetura moderna.
+  //not optimized, available on any modern architecture.
   OpList.Add( 8, OpSet(@MemXor_64bits, @MemSum_64bits));
   OpList.Add( 4, OpSet(@MemXor_32bits, @MemSum_32bits));
   OpList.Add( 2, OpSet(@MemXor_16bits, @MemSum_16bits));
@@ -968,15 +968,15 @@ begin
 
   {$IF DEFINED(CPUX86_64)}
   if CPUHasAVX2   then   OpList.Add(32, OpSet(@MemXor_AVX2,   @MemSum_AVX2));
-                         OpList.Add(16, OpSet(@MemXor_SSE2,   @MemSum_SSE2)); //sse2 existe a pelo menos 20 anos.
+                         OpList.Add(16, OpSet(@MemXor_SSE2,   @MemSum_SSE2)); //sse2 has been around for at least 20 years.
   {$ELSEIF DEFINED(CPUARM)}
-  //TODO: registrar NEON quando MemSum_NEON existir (SumProc nao pode ser nil).
+  //TODO: register NEON once MemSum_NEON exists (SumProc cannot be nil).
   //if CPUHasNEON then OpList.Add(16, OpSet(@MemXor_NEON, @MemSum_NEON));
   {$ENDIF}
 end;
 
 ////////////////////////////////////////////////////////////////////////////////
-{=== Função pública ========================================================}   
+{=== Public function ======================================================}   
 ////////////////////////////////////////////////////////////////////////////////
 
 procedure MemXorAuto(Dst, Src: Pointer; Count: SizeUInt);
@@ -993,7 +993,7 @@ begin
   aSrc:=Src;
   aDst:=Dst;
   while RemainingBytes>0 do begin
-    for i:=OpList.Count-1 downto 0 do begin //do maior bloco para o menor
+    for i:=OpList.Count-1 downto 0 do begin //from the largest block to the smallest
       if OpList.Keys[i]<=RemainingBytes then begin
         OpList.Data[i].XorProc(aDst, aSrc, RemainingBytes);
         Break;
@@ -1015,7 +1015,7 @@ begin
   RemainingBytes:=Count;
   aSrc:=Src;
   while RemainingBytes>0 do begin
-    for i:=OpList.Count-1 downto 0 do begin //do maior bloco para o menor
+    for i:=OpList.Count-1 downto 0 do begin //from the largest block to the smallest
       if OpList.Keys[i]<=RemainingBytes then begin
         Result:=Result+OpList.Data[i].SumProc(aSrc, RemainingBytes);
         Break;

@@ -1,119 +1,138 @@
 # WebDesktop (Lazarus/FreePascal)
 
-Componente que cria **desktops X11 virtuais** (Xvfb) com resolução definida no
-componente e os transmite para o **navegador** (HTTP + WebSocket), com login e
-gerenciamento de sessões — no espírito de RDP/XRdp, mas com cliente 100% web.
-Diferente do GTK Broadway, funciona com **qualquer aplicação X11** (LCL gtk2/qt5,
-GTK, Qt, um WM ou um DE inteiro), pois captura o servidor X, não o toolkit.
+A component that creates **virtual X11 desktops** (Xvfb) at a resolution set on
+the component and streams them to the **web browser** (HTTP + WebSocket), with
+login and session management — in the spirit of RDP/XRdp, but with a 100% web
+client. Unlike GTK Broadway, it works with **any X11 application** (LCL gtk2/qt5,
+GTK, Qt, a window manager or a full desktop environment), because it captures
+the X server, not the toolkit.
 
-## Requisitos
+## Requirements
 
-- Execução: `Xvfb`, `libXtst`, `libXfixes`, `libzstd` (Linux x86_64).
-- Pacotes Lazarus: `syWebSocket`, `laz_synapse`, `FCL`.
+- Runtime: `Xvfb`, `libXtst`, `libXfixes`, `libXrandr`, `libzstd` (Linux x86_64).
+- Lazarus packages: `syWebSocket`, `laz_synapse`, `FCL`.
 
-## Estrutura
+## Layout
 
-| Arquivo | Papel |
+| File | Role |
 |---|---|
-| `src/webdesktopserver.pas` | `TWebDesktopServer`: HTTP, WebSocket, login, housekeeping, eventos |
-| `src/wd_session.pas` | sessões e `TWDSessionManager` (políticas, ociosidade, conexões) |
+| `src/webdesktopserver.pas` | `TWebDesktopServer`: HTTP, WebSocket, login, housekeeping, events |
+| `src/wd_session.pas` | sessions and `TWDSessionManager` (policies, idle handling, connections) |
 | `src/wd_auth.pas` | `TWDCustomAuthenticator`, `TWDUserListAuthenticator`, tokens |
-| `src/wd_xdisplay.pas` | Xvfb + cookie MIT-MAGIC-COOKIE próprio + processos da sessão |
-| `src/wd_capture.pas` | captura XShm, XOR, faixa alterada, zstd, cursor (XFixes), entrada (XTEST) |
-| `src/wd_protocol.pas` | protocolo v1 (documentado no cabeçalho da unit) |
-| `src/wd_simd.pas` | XOR/soma/troca R↔B com SSE2/AVX2 (derivado de `cross_simd.pas`) |
-| `client/` | cliente web; embutido via `tools/gen_client_inc.sh` → `src/wd_clientfiles.inc` |
-| `demo/` | `webdesktopdemo` (LCL) e `webdesktopconsole` (serviço/console) |
-| `tests/test_simd.pas` | compara as rotinas SIMD com a referência escalar |
+| `src/wd_xdisplay.pas` | Xvfb + its own MIT-MAGIC-COOKIE + session processes |
+| `src/wd_capture.pas` | XShm capture, XOR, changed band, zstd, cursor (XFixes), input (XTEST) |
+| `src/wd_xrandr.pas` | minimal RandR 1.2 bindings and display resizing |
+| `src/wd_protocol.pas` | protocol v1 (documented in the unit header) |
+| `src/wd_simd.pas` | XOR/sum/R↔B swap with SSE2/AVX2 (derived from `cross_simd.pas`) |
+| `client/` | web client; embedded via `tools/gen_client_inc.sh` → `src/wd_clientfiles.inc` |
+| `demo/` | `webdesktopdemo` (LCL) and `webdesktopconsole` (service/console) |
+| `tests/test_simd.pas` | checks the SIMD routines against the scalar reference |
 
-## Uso
+## Usage
 
 ```pascal
 Users := TWDUserListAuthenticator.Create(Self);
-Users.AddUser('fabio', TWDUserListAuthenticator.HashPassword('segredo'), True);
+Users.AddUser('fabio', TWDUserListAuthenticator.HashPassword('secret'), True);
 
 WD := TWebDesktopServer.Create(Self);
 WD.Authenticator  := Users;
 WD.Width := 1366;  WD.Height := 768;
-WD.SessionCommand := 'xfwm4 & exec /opt/minhaapp/minhaapp';
+WD.SessionCommand := 'xfwm4 & exec /opt/myapp/myapp';
 WD.SessionPolicy  := spPerUser;   // spShared | spPerUser | spPerConnection
 WD.Active := True;                // http://host:8080/
 ```
 
-Em aplicações **console/serviço** chame `CheckSynchronize` em laço (o syWebSocket
-entrega eventos via `TThread.Queue`) — veja `demo/webdesktopconsole.lpr`.
-Ative/desative sempre na thread principal.
+In **console/service** applications, call `CheckSynchronize` in a loop
+(syWebSocket delivers events via `TThread.Queue`) — see
+`demo/webdesktopconsole.lpr`. Always activate/deactivate from the main thread
+(and, in LCL apps, after `Application.Initialize`).
 
-Após editar `client/`, rode `tools/gen_client_inc.sh` (ou defina `ClientDir`
-para servir os arquivos do disco durante o desenvolvimento).
+After editing `client/`, run `tools/gen_client_inc.sh` (or set `ClientDir` to
+serve the files from disk during development).
 
-## Vários usuários e isolamento entre sessões
+## Resolution
 
-Com `SessionPolicy = spPerUser` cada usuário recebe o próprio Xvfb (reconectar
-retoma o mesmo desktop). Para testar, cadastre vários usuários (no demo LCL,
-um por linha `usuario:senha[:uid][:admin]`; no console, `WD_USERS="ana:1:1001,bruno:2:1002"`)
-e entre com cada um em uma aba/janela anônima diferente — o token fica no
-`sessionStorage`, que é por aba.
+`ResolutionMode` decides who chooses the desktop resolution:
 
-O que cada sessão tem de próprio:
-
-| Recurso | Como |
+| Mode | Behavior |
 |---|---|
-| Tela, teclado, mouse, clipboard X | Xvfb próprio, cookie MIT-MAGIC próprio |
-| Ambiente | `IsolateSessions` (padrão `True`): só `PATH`, `LANG`, `LC_*`, `USER`, `SHELL`… do servidor; nada de `SSH_AUTH_SOCK`, `DBUS_*`, `SESSION_MANAGER`, `WAYLAND_DISPLAY` |
-| `XDG_RUNTIME_DIR` | `<runtime da sessão>/run` (0700), apagado ao encerrar |
-| D-Bus de sessão | `dbus-daemon` próprio: apps "instância única" (navegador, Dolphin, Nautilus…) não abrem janela no desktop de outro usuário |
-| `HOME` | `UserHomeBase/<usuario>` (criado de `/etc/skel`) ou `TWDUserItem.HomeDir`; vazio = HOME real do processo |
-| Identidade do usuário web | `WEBDESKTOP_USER` (login), `WEBDESKTOP_UID` (`TWDAuthInfo.UserId` / `TWDUserItem.UserId`; vazio = login), `WEBDESKTOP_SESSION` |
+| `rmClientDynamic` (default) | The browser reports it at login and the desktop **follows the window as it is resized** (RandR, 300 ms debounce). Entering fullscreen resizes too. |
+| `rmClientLogin` | The browser reports it at login; it stays fixed afterwards. |
+| `rmFixed` | The server's `Width`/`Height`. |
 
-Limite: todos os processos ainda rodam com o **mesmo usuário do SO** — um
-usuário que abra um terminal consegue ler os arquivos do outro. Isolamento de
-permissões exige rodar a sessão como outro usuário do SO (`SystemUser`, TODO).
+The browser sends `?w=1366&h=768` (or `?width=&height=`) from the URL — which
+also pins the resolution for that tab — or, without them, the size of the
+window's visible area (`clientWidth`/`clientHeight`, in CSS pixels). A
+`Width`/`Height` set for the user (`TWDUserItem`/`TWDAuthInfo`) always pins it.
+Reconnecting to an existing session adjusts it to the new window's size.
 
-**Fim do programa = logout.** Com `CloseSessionOnAppExit` (padrão `True`), quando
-o programa principal (`SessionCommand`) termina, a sessão inteira é encerrada
-(gerenciador de janelas e apps abertos depois morrem junto), o token usado é
-revogado e o navegador volta para a tela de login. Só o programa principal
-conta: apps abertos via `LaunchInSession` não seguram a sessão. Encerrar por
-`CloseSession` (admin) também faz logout; sessão ociosa expirada não.
+Limits: `MaxWidth`×`MaxHeight` (default 3840×2160) and a minimum of 320×200. In
+dynamic mode Xvfb allocates the framebuffer at the maximum size (~32 MB per
+session at 3840×2160); lower `MaxWidth`/`MaxHeight` if memory matters. Open
+windows don't resize by themselves (as on a real monitor); maximized windows
+follow if there is a window manager.
 
-**Fim do programa = logout.** Com `CloseSessionOnAppExit` (padrão `True`), quando
-o programa principal (`SessionCommand`) termina, a sessão inteira é encerrada
-(gerenciador de janelas e apps abertos depois morrem junto), o token usado é
-revogado e o navegador volta para a tela de login. Só o programa principal
-conta: apps abertos via `LaunchInSession` não seguram a sessão. Encerrar por
-`CloseSession` (admin) também faz logout; sessão ociosa expirada não.
+## Multiple users and session isolation
 
-Se o processo servidor morrer sem desativar (kill -9, crash, "parar" no
-depurador), o próximo `Activate` encerra os Xvfb/dbus/apps órfãos e apaga os
-diretórios de runtime deles.
+With `SessionPolicy = spPerUser` each user gets their own Xvfb (reconnecting
+resumes the same desktop). To try it, register several users (in the LCL demo,
+one per line as `user:password[:uid][:admin]`; in the console demo,
+`WD_USERS="ana:1:1001,bruno:2:1002"`) and sign in with each one in a different
+tab/private window — the token is kept in `sessionStorage`, which is per tab.
 
-## Gerenciamento de usuários/sessões (pontos de extensão)
+What each session gets of its own:
 
-- **Autenticação**: herde `TWDCustomAuthenticator.DoAuthenticate` (PAM, LDAP,
-  banco…) ou use `OnAuthenticate`. `TWDAuthInfo` carrega ajustes por usuário
-  (resolução, comando, admin).
-- **SSO/login externo**: `IssueToken(Info)` emite token sem senha.
-- **Admin**: `GET /api/sessions` e `POST /api/sessions/close` (token de usuário
-  `IsAdmin`); em código: `Sessions`, `CloseSession`, `LaunchInSession`.
-- **Rotas extras**: `OnHTTPRequest`.
-- **Engatilhado (TODO)**: `TWDAuthInfo.SystemUser` (rodar a sessão como outro
-  usuário do SO), `TWDConnection.CanControl` (somente visualização), mensagem
-  `z w h` (redimensionar), `WD_MSG_POINTER` (ponteiro remoto para espectadores).
+| Resource | How |
+|---|---|
+| Screen, keyboard, mouse, X clipboard | Its own Xvfb and MIT-MAGIC cookie |
+| Environment | `IsolateSessions` (default `True`): only the server's `PATH`, `LANG`, `LC_*`, `USER`, `SHELL`…; no `SSH_AUTH_SOCK`, `DBUS_*`, `SESSION_MANAGER`, `WAYLAND_DISPLAY` |
+| `XDG_RUNTIME_DIR` | `<session runtime>/run` (0700), deleted when the session ends |
+| Session D-Bus | Its own `dbus-daemon`: "single instance" apps (browsers, Dolphin, Nautilus…) don't open windows on another user's desktop |
+| `HOME` | `UserHomeBase/<user>` (created from `/etc/skel`) or `TWDUserItem.HomeDir`; empty = the process's real HOME |
+| Web user identity | `WEBDESKTOP_USER` (login), `WEBDESKTOP_UID` (`TWDAuthInfo.UserId` / `TWDUserItem.UserId`; empty = login), `WEBDESKTOP_SESSION` |
 
-## Segurança
+Limitation: all processes still run as the **same OS user** — a user who opens
+a terminal can read the other users' files. Permission isolation requires
+running the session as a different OS user (`SystemUser`, TODO).
 
-Senhas `sha256:` (sem salt — para produção prefira um authenticator próprio),
-limite de tentativas de login por IP, tokens aleatórios com validade, Xvfb com
-`-nolisten tcp` e cookie próprio. **Não há TLS**: em rede, publique atrás de um
-proxy reverso HTTPS/WSS e informe `WebSocketURL` (ex.: `wss://host/wd-ws`).
+**Program exit = logout.** With `CloseSessionOnAppExit` (default `True`), when
+the main program (`SessionCommand`) exits, the whole session is shut down (the
+window manager and any apps opened later die with it), the token used is
+revoked and the browser returns to the login screen. Only the main program
+counts: apps started via `LaunchInSession` don't keep the session alive.
+Closing via `CloseSession` (admin) also logs out; an expired idle session does
+not.
 
-## Limitações conhecidas
+If the server process dies without deactivating (kill -9, crash, "stop" in the
+debugger), the next `Activate` terminates the orphaned Xvfb/dbus/app processes
+and deletes their runtime directories.
 
-- syWebSocket: porta separada da HTTP, bind sem `SO_REUSEADDR` (reativar logo
-  após uso pode falhar por ~60 s — `Activate` detecta e avisa; a correção é
-  `FSock.EnableReuse(True)` antes do `Bind` em `TsyWebSocketServer.Execute`),
-  envio bloqueante (cliente lento atrasa os demais da sessão), entrada passa
-  pela thread principal.
-- Delta por faixa de linhas inteiras (sem tiles); sem áudio, clipboard ou
-  redimensionamento dinâmico ainda.
+## User/session management (extension points)
+
+- **Authentication**: override `TWDCustomAuthenticator.DoAuthenticate` (PAM,
+  LDAP, database…) or use `OnAuthenticate`. `TWDAuthInfo` carries per-user
+  settings (resolution, command, admin, user id, home).
+- **SSO/external login**: `IssueToken(Info)` issues a token without a password.
+- **Admin**: `GET /api/sessions` and `POST /api/sessions/close` (token of an
+  `IsAdmin` user); in code: `Sessions`, `CloseSession`, `LaunchInSession`.
+- **Extra routes**: `OnHTTPRequest`.
+- **Prepared (TODO)**: `TWDAuthInfo.SystemUser` (run the session as another OS
+  user), `TWDConnection.CanControl` (view-only), `WD_MSG_POINTER` (remote
+  pointer for spectators).
+
+## Security
+
+`sha256:` passwords (unsalted — for production prefer your own authenticator),
+per-IP login attempt limit, random tokens with expiry, Xvfb with
+`-nolisten tcp` and its own cookie. **There is no TLS**: on a network, publish
+it behind an HTTPS/WSS reverse proxy and set `WebSocketURL`
+(e.g. `wss://host/wd-ws`).
+
+## Known limitations
+
+- syWebSocket: separate port from HTTP, binds without `SO_REUSEADDR`
+  (re-activating right after use may fail for ~60 s — `Activate` detects it and
+  reports it; the fix is `FSock.EnableReuse(True)` before `Bind` in
+  `TsyWebSocketServer.Execute`), blocking sends (a slow client delays the
+  others in the same session), input goes through the main thread.
+- Delta by whole row band (no tiles); no audio or clipboard yet.

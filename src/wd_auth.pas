@@ -1,14 +1,14 @@
 unit wd_auth;
 
-{ Autenticacao de usuarios do WebDesktop.
+{ WebDesktop user authentication.
 
-  - TWDCustomAuthenticator: classe base. Para integrar com PAM, LDAP, banco de
-    dados etc., herde dela e implemente DoAuthenticate.
-  - TWDUserListAuthenticator: lista de usuarios configuravel no Object
-    Inspector. Senha em texto puro ou 'sha256:<hex>' (sha256 da senha).
-  - TWDTokenStore: tokens de acesso emitidos no login (usados pelo WebSocket).
+  - TWDCustomAuthenticator: base class. To integrate with PAM, LDAP, a
+    database etc., inherit from it and implement DoAuthenticate.
+  - TWDUserListAuthenticator: user list editable in the Object Inspector.
+    Password in plain text or 'sha256:<hex>' (sha256 of the password).
+  - TWDTokenStore: access tokens issued at login (used by the WebSocket).
 
-  IMPORTANTE: Authenticate e chamado na thread HTTP, nao na thread principal. }
+  IMPORTANT: Authenticate is called on the HTTP thread, not the main thread. }
 
 {$mode objfpc}{$H+}
 
@@ -18,18 +18,18 @@ uses
   Classes, SysUtils;
 
 type
-  { Dados do usuario autenticado; tambem carrega ajustes por usuario
-    (0 / '' = usar o padrao do TWebDesktopServer). }
+  { Authenticated user data; also carries per-user settings
+    (0 / '' = use the TWebDesktopServer default). }
   TWDAuthInfo = record
     UserName: String;
-    { Identificador do usuario no seu sistema (id do banco, uidNumber do LDAP,
-      GUID...). Exportado para a sessao como WEBDESKTOP_UID ('' = UserName). }
+    { User identifier in your system (database id, LDAP uidNumber,
+      GUID...). Exported to the session as WEBDESKTOP_UID ('' = UserName). }
     UserId: String;
     IsAdmin: Boolean;
     Width, Height: Integer;
     SessionCommand: String;
-    HomeDir: String;      // HOME dos apps da sessao ('' = UserHomeBase/<usuario>)
-    SystemUser: String;   // reservado: executar a sessao como outro usuario do SO
+    HomeDir: String;      // HOME for the session's apps ('' = UserHomeBase/<user>)
+    SystemUser: String;   // reserved: run the session as another OS user
   end;
 
   { TWDCustomAuthenticator }
@@ -58,7 +58,7 @@ type
   published
     property UserName: String read FUserName write FUserName;
     property UserId: String read FUserId write FUserId;
-    { Texto puro ou 'sha256:<hex minusculo>' }
+    { Plain text or 'sha256:<lowercase hex>' }
     property Password: String read FPassword write FPassword;
     property Enabled: Boolean read FEnabled write FEnabled default True;
     property IsAdmin: Boolean read FIsAdmin write FIsAdmin default False;
@@ -93,7 +93,7 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
-    { Use estes metodos para alterar a lista com o servidor ativo (thread-safe). }
+    { Use these methods to change the list while the server is active (thread-safe). }
     procedure AddUser(const AUserName, APassword: String; AIsAdmin: Boolean = False;
       const AUserId: String = '');
     procedure RemoveUser(const AUserName: String);

@@ -1,11 +1,12 @@
 program webdesktopconsole;
 
-{ Exemplo de uso do TWebDesktopServer sem LCL (servico/daemon).
-  Uso: webdesktopconsole [comando] [segundos]
-  Variaveis: WD_USERS  lista "usuario:senha[:uid][:admin],..."
-                       (padrao "admin:admin:1000:admin,ana:ana:1001,bruno:bruno:1002")
-             WD_HOMES  diretorio base dos HOMEs por usuario ('' = HOME real)
-             WD_NOAUTH=1, WD_W, WD_H, WD_HTTP, WD_WSPORT (portas) }
+{ Example of TWebDesktopServer without LCL (service/daemon).
+  Usage: webdesktopconsole [command] [seconds]
+  Variables: WD_USERS  list "user:password[:uid][:admin],..."
+                       (default "admin:admin:1000:admin,ana:ana:1001,bruno:bruno:1002")
+             WD_HOMES  base directory for per-user HOMEs ('' = real HOME)
+             WD_RESMODE fixed | login | dynamic (default dynamic)
+             WD_NOAUTH=1, WD_W, WD_H, WD_HTTP, WD_WSPORT (ports) }
 
 {$mode objfpc}{$H+}
 
@@ -70,6 +71,10 @@ begin
     WD.WebSocketPort := StrToIntDef(GetEnvironmentVariable('WD_WSPORT'), 9080);
     WD.RequireAuthentication := GetEnvironmentVariable('WD_NOAUTH') <> '1';
     WD.UserHomeBase := GetEnvironmentVariable('WD_HOMES');
+    case GetEnvironmentVariable('WD_RESMODE') of
+      'fixed': WD.ResolutionMode := rmFixed;
+      'login': WD.ResolutionMode := rmClientLogin;
+    end;
     if ParamCount >= 1 then
       WD.SessionCommand := ParamStr(1)
     else
@@ -77,7 +82,7 @@ begin
     Secs := StrToIntDef(ParamStr(2), 0);
     WD.Active := True;
 
-    // syWebSocket entrega eventos via TThread.Queue: bombeia a fila aqui
+    // syWebSocket delivers events via TThread.Queue: pump the queue here
     T0 := GetTickCount64;
     while not Stop and ((Secs = 0) or (GetTickCount64 - T0 < QWord(Secs) * 1000)) do
       CheckSynchronize(50);

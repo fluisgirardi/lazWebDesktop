@@ -1,4 +1,4 @@
-// WebDesktop - cliente do protocolo v1 (ver wd_protocol.pas)
+// WebDesktop - protocol v1 client (see wd_protocol.pas)
 (() => {
   'use strict';
 
@@ -13,12 +13,35 @@
   let cfg = null;
   let ws = null;
   let token = sessionStorage.getItem('wd_token') || '';
-  let img = null, img32 = null;      // quadro acumulado (ImageData + view u32)
+  let img = null, img32 = null;      // accumulated frame (ImageData + u32 view)
   let width = 0, height = 0;
   let lastSeq = -1, synced = false;
   let dirtyTop = Infinity, dirtyBottom = -1, rafPending = false;
   let retryDelay = 500, retryTimer = 0, pingTimer = 0;
   let wantClose = false;
+
+  // ------------------------------------------------------- resolution
+  // ?w=1366&h=768 (or width/height) pins the requested resolution; without them
+  // the size of the window's visible area at login time is used and, if the
+  // server allows it (resolution=dynamic), it follows window resizes.
+  const qs = new URLSearchParams(location.search);
+  const urlW = parseInt(qs.get('w') || qs.get('width'), 10);
+  const urlH = parseInt(qs.get('h') || qs.get('height'), 10);
+  const urlSize = urlW > 0 && urlH > 0 ? { w: urlW, h: urlH } : null;
+  let sessionResize = false, resizeTimer = 0, sessionUser = '';
+  function wantedSize() {
+    if (urlSize) return urlSize;
+    const el = document.documentElement;
+    return { w: el.clientWidth, h: el.clientHeight };
+  }
+  window.addEventListener('resize', () => {
+    if (urlSize || !sessionResize) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      const s = wantedSize();
+      if (s.w !== width || s.h !== height) send(`z ${s.w} ${s.h}`);
+    }, 300);
+  });
 
   // ---------------------------------------------------------------- UI
   function setStatus(text, color) {
@@ -83,7 +106,7 @@
     }
   };
 
-  // ---------------------------------------------------------- conexao
+  // ------------------------------------------------------- connection
   function wsUrl() {
     if (cfg.wsUrl) return cfg.wsUrl;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -98,7 +121,8 @@
     ws = new WebSocket(wsUrl());
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
-      ws.send('a ' + (token || '-'));
+      const s = wantedSize();
+      ws.send(`a ${token || '-'} ${s.w} ${s.h}`);
       clearInterval(pingTimer);
       pingTimer = setInterval(() => send('p'), 20000);
     };
@@ -125,6 +149,8 @@
     switch (m.t) {
       case 'hello':
         retryDelay = 500;
+        sessionResize = !!m.resize;
+        sessionUser = m.user;
         setStatus(`${m.user} @ ${m.w}x${m.h}`, '#4caf50');
         $('btnLogout').hidden = !cfg.auth;
         hideOverlay();
@@ -141,12 +167,12 @@
         wantClose = true;
         setStatus('encerrada', '#888');
         if (m.logout && cfg.auth) {
-          // programa principal terminou: logout (login revogado no servidor)
+          // main program exited: logout (login revoked on the server)
           token = '';
           sessionStorage.removeItem('wd_token');
           showLogin(m.reason || 'Sessao encerrada');
         } else if (m.logout) {
-          // sem autenticacao: oferece iniciar nova sessao
+          // no authentication: offer to start a new session
           showMessage((m.reason || 'Sessao encerrada') + ' - clique para iniciar novamente');
           $('msg').onclick = () => { $('msg').onclick = null; showMessage('Iniciando sessao...'); connect(); };
         } else showMessage(m.reason || 'Sessao encerrada');
@@ -154,10 +180,11 @@
     }
   }
 
-  // ------------------------------------------------------------ quadros
+  // ----------------------------------------------------------- frames
   function ensureSize(w, h) {
     if (w === width && h === height && img) return;
     width = w; height = h;
+    if (sessionUser) setStatus(`${sessionUser} @ ${w}x${h}`, '#4caf50');
     cv.width = w; cv.height = h;
     img = ctx.createImageData(w, h);
     img32 = new Uint32Array(img.data.buffer);
@@ -166,7 +193,7 @@
   function payload(buf, flags) {
     const raw = new Uint8Array(buf, HDR);
     const out = (flags & FLAG_ZSTD) ? fzstd.decompress(raw) : raw;
-    // Uint32Array exige alinhamento de 4 bytes
+    // Uint32Array requires 4-byte alignment
     return (out.byteOffset & 3) ? out.slice() : out;
   }
 
@@ -190,7 +217,7 @@
       }
       case MSG_XORDELTA: {
         if (!synced || w !== width || h !== height || seq !== ((lastSeq + 1) >>> 0)) {
-          // perdemos um quadro: pede keyframe e ignora ate la
+          // we lost a frame: ask for a keyframe and ignore until then
           if (synced) send('r');
           synced = false;
           return;
@@ -198,7 +225,7 @@
         const p = payload(buf, flags);
         const src = new Uint32Array(p.buffer, p.byteOffset, p.byteLength >>> 2);
         const dst = img32;
-        let o = ry * w + rx;          // rx = 0 e rw = w na v1: faixa continua
+        let o = ry * w + rx;          // rx = 0 and rw = w in v1: contiguous band
         for (let i = 0, n = src.length; i < n; i++, o++) dst[o] ^= src[i];
         lastSeq = seq;
         markDirty(ry, ry + rh - 1);
@@ -208,7 +235,7 @@
         setCursor(new Uint8ClampedArray(buf, HDR, w * h * 4), w, h, rx, ry);
         break;
       case MSG_POINTER:
-        break; // reservado: desenhar ponteiro remoto em modo somente-visualizacao
+        break; // reserved: draw the remote pointer in view-only mode
     }
   }
 
@@ -237,7 +264,7 @@
     cv.style.cursor = `url(${c.toDataURL()}) ${hx} ${hy}, default`;
   }
 
-  // ------------------------------------------------------------ entrada
+  // ------------------------------------------------------------ input
   function toRemote(e) {
     const r = cv.getBoundingClientRect();
     const x = Math.floor((e.clientX - r.left) * cv.width / r.width);
@@ -255,7 +282,7 @@
     });
   });
 
-  const BTN = [1, 2, 3, 8, 9];      // DOM button -> botao X11
+  const BTN = [1, 2, 3, 8, 9];      // DOM button -> X11 button
   cv.addEventListener('mousedown', e => {
     cv.focus();
     const [x, y] = toRemote(e);
@@ -283,7 +310,7 @@
     }
   }, { passive: false });
 
-  // KeyboardEvent.key -> keysym X11
+  // KeyboardEvent.key -> X11 keysym
   const KEYSYMS = {
     Backspace: 0xff08, Tab: 0xff09, Enter: 0xff0d, Escape: 0xff1b, Delete: 0xffff,
     Home: 0xff50, ArrowLeft: 0xff51, ArrowUp: 0xff52, ArrowRight: 0xff53,
@@ -308,7 +335,7 @@
     return 0; // Dead, Unidentified, ...
   }
 
-  const down = new Map();           // e.code -> keysym enviado no keydown
+  const down = new Map();           // e.code -> keysym sent on keydown
   cv.addEventListener('keydown', e => {
     const ks = keysymOf(e);
     if (ks) {
@@ -329,7 +356,7 @@
   }
   cv.addEventListener('blur', () => releaseAllKeys());
 
-  // ------------------------------------------------------------- inicio
+  // ------------------------------------------------------------ start
   (async () => {
     try {
       cfg = await (await fetch('api/config')).json();

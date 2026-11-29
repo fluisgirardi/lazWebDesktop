@@ -20,6 +20,7 @@ type
     EdHttpPort: TSpinEdit;
     EdWidth: TSpinEdit;
     EdWsPort: TSpinEdit;
+    CbResMode: TComboBox;
     ChkHome: TCheckBox;
     LblCmd: TLabel;
     LblUsers: TLabel;
@@ -100,8 +101,8 @@ begin
     Exit;
   end;
 
-  // usuario:senha[:uid][:admin]; admin pode usar /api/sessions;
-  // sem uid, numera a partir de 1001 (exportado como WEBDESKTOP_UID)
+  // user:password[:uid][:admin]; admin may use /api/sessions;
+  // without a uid, number them from 1001 (exported as WEBDESKTOP_UID)
   FUsers.Users.Clear;
   NextUid := 1001;
   for i := 0 to MemoUsers.Lines.Count - 1 do begin
@@ -123,13 +124,15 @@ begin
     Exit;
   end;
 
+  // width x height: fixed resolution, or the default if the browser doesn't report one
+  FServer.ResolutionMode := TWDResolutionMode(CbResMode.ItemIndex);
   FServer.Width := EdWidth.Value;
   FServer.Height := EdHeight.Value;
   FServer.HTTPPort := EdHttpPort.Value;
   FServer.WebSocketPort := EdWsPort.Value;
   FServer.SessionCommand := EdCommand.Text;
   FServer.RequireAuthentication := ChkAuth.Checked;
-  FServer.SessionPolicy := spPerUser;  // um desktop por usuario
+  FServer.SessionPolicy := spPerUser;  // one desktop per user
   if ChkHome.Checked then
     FServer.UserHomeBase := GetUserDir + '.local/share/webdesktop/homes'
   else

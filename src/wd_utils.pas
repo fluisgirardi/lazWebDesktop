@@ -10,15 +10,15 @@ uses
 function EnsureRangeInt(V, AMin, AMax: Integer): Integer; inline;
 function Min255(V: Integer): Byte; inline;
 procedure FreeMemAndNil(var P: PByte);
-{ Bytes aleatorios de /dev/urandom em hexadecimal (2*ByteCount caracteres). }
+{ Random bytes from /dev/urandom as hex (2*ByteCount characters). }
 function RandomHex(ByteCount: Integer): String;
-{ Compara strings em tempo constante (evita timing attack em senhas/tokens). }
+{ Constant-time string comparison (avoids timing attacks on passwords/tokens). }
 function SecureEquals(const A, B: String): Boolean;
-{ Remove um diretorio e todo o conteudo. Links simbolicos sao apagados, nunca
-  seguidos (um app da sessao nao consegue fazer apagar arquivos fora dele). }
+{ Removes a directory and all of its contents. Symlinks are deleted, never
+  followed (a session app cannot trick it into deleting files outside it). }
 procedure RemoveTree(const ADir: String);
-{ Converte um nome de usuario em nome de arquivo seguro e unico
-  ([A-Za-z0-9._@-]; se algo foi trocado, acrescenta um sufixo de hash). }
+{ Turns a user name into a safe, unique file name
+  ([A-Za-z0-9._@-]; if anything was replaced, a hash suffix is appended). }
 function SafeFileName(const AName: String): String;
 
 implementation

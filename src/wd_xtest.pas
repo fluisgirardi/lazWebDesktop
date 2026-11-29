@@ -1,7 +1,7 @@
 unit wd_xtest;
 
-{ Bindings da extensao XTEST (libXtst), usada para injetar teclado/mouse
-  no servidor X virtual. O FPC nao traz esta unit. }
+{ Bindings for the XTEST extension (libXtst), used to inject keyboard/mouse
+  into the virtual X server. FPC does not ship this unit. }
 
 {$mode objfpc}{$H+}
 

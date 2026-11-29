@@ -1,40 +1,44 @@
 unit wd_protocol;
 
-(* Protocolo WebDesktop v1 (WebSocket).
+(* WebDesktop protocol v1 (WebSocket).
 
-  Servidor -> cliente, mensagem BINARIA, cabecalho fixo de 32 bytes (little endian):
-    0  u8   MsgType   (constantes WD_MSG_xxx)
-    1  u8   Flags     (bit0 = payload comprimido com zstd)
+  Server -> client, BINARY message, fixed 32-byte header (little endian):
+    0  u8   MsgType   (WD_MSG_xxx constants)
+    1  u8   Flags     (bit0 = payload compressed with zstd)
     2  u16  Version   (WD_PROTOCOL_VERSION)
-    4  u16  Width     largura total do desktop (cursor: largura do cursor)
-    6  u16  Height    altura total do desktop  (cursor: altura do cursor)
-    8  u16  RectX     regiao coberta pelo payload (cursor: hotspot X)
-    10 u16  RectY                                  (cursor: hotspot Y)
+    4  u16  Width     total desktop width   (cursor: cursor width)
+    6  u16  Height    total desktop height  (cursor: cursor height)
+    8  u16  RectX     region covered by the payload (cursor: hotspot X)
+    10 u16  RectY                                   (cursor: hotspot Y)
     12 u16  RectW
     14 u16  RectH
-    16 u32  RawSize   tamanho do payload descomprimido
-    20 i16  PointerX  posicao do ponteiro no desktop virtual
+    16 u32  RawSize   uncompressed payload size
+    20 i16  PointerX  pointer position on the virtual desktop
     22 i16  PointerY
-    24 u32  Sequence  numero sequencial do quadro
-    28 u32  TimeMs    timestamp (ms, relogio monotonic do servidor, truncado)
+    24 u32  Sequence  frame sequence number
+    28 u32  TimeMs    timestamp (ms, server monotonic clock, truncated)
     32 ...  payload
 
-  KEYFRAME : payload = pixels RGBA (top-down) da regiao Rect -> substitui.
-  XORDELTA : payload = XOR RGBA entre quadro atual e anterior na regiao Rect.
-  CURSOR   : payload = RGBA nao comprimido do cursor (Width x Height).
-  POINTER  : sem payload, so atualiza PointerX/PointerY.
+  KEYFRAME : payload = RGBA pixels (top-down) of region Rect -> replaces.
+              Width/Height may change (desktop resized): resize the canvas.
+  XORDELTA : payload = RGBA XOR between current and previous frame in Rect.
+  CURSOR   : payload = uncompressed RGBA of the cursor (Width x Height).
+  POINTER  : no payload, only updates PointerX/PointerY.
 
-  Servidor -> cliente, mensagem TEXTO: JSON de controle
-    {"t":"hello","session":"..","user":"..","w":W,"h":H}
-    {"t":"error","msg":".."}   {"t":"bye","reason":".."}
+  Server -> client, TEXT message: control JSON
+    {"t":"hello","session":"..","user":"..","uid":"..","display":"..",
+     "w":W,"h":H,"resize":true|false}
+    {"t":"error","msg":"..","auth":true?}
+    {"t":"bye","reason":"..","logout":true|false}
 
-  Cliente -> servidor, mensagem TEXTO, campos separados por espaco:
-    a <token>          autentica a conexao (primeira mensagem obrigatoria)
-    m <x> <y>          move ponteiro
-    b <botao> <0|1>    botao X11 (1 esq, 2 meio, 3 dir, 4/5 roda, 8/9 voltar/avancar)
-    k <keysym> <0|1>   tecla (keysym X11)
-    r                  solicita keyframe
-    z <w> <h>          (reservado) pedido de redimensionamento
+  Client -> server, TEXT message, space-separated fields:
+    a <token> [w h]    authenticates the connection (mandatory first message);
+                       w h = resolution wanted by the client (optional)
+    m <x> <y>          move pointer
+    b <button> <0|1>   X11 button (1 left, 2 middle, 3 right, 4/5 wheel, 8/9 back/forward)
+    k <keysym> <0|1>   key (X11 keysym)
+    r                  request a keyframe
+    z <w> <h>          resize request (honored in rmClientDynamic)
     p                  ping (keep-alive)
 *)
 
@@ -72,13 +76,17 @@ type
 
   TWDInputKind = (ikNone, ikAuth, ikMotion, ikButton, ikKey, ikRefresh,
                   ikResize, ikPing,
-                  ikReleaseAll); // interno: solta teclas/botoes presos (cliente saiu)
+                  ikReleaseAll); // internal: release stuck keys/buttons (client left)
 
   TWDInputEvent = record
     Kind: TWDInputKind;
-    A, B: Integer;   // m: x,y | b: botao,pressionado | k: keysym,pressionado | z: w,h
+    A, B: Integer;   // m: x,y | b: button,pressed | k: keysym,pressed | z, a: w,h
     Text: String;    // a: token
   end;
+
+const
+  WD_MIN_WIDTH = 320;
+  WD_MIN_HEIGHT = 200;
 
 function ParseInputMessage(const S: String; out Ev: TWDInputEvent): Boolean;
 function JSONEscape(const S: String): String;
@@ -114,7 +122,13 @@ begin
   Cmd := NextField(S, P);
   if Length(Cmd) <> 1 then Exit;
   case Cmd[1] of
-    'a': begin Ev.Kind := ikAuth; Ev.Text := NextField(S, P); end;
+    'a': begin
+           // a <token> [width height]  (resolution wanted by the client)
+           Ev.Kind := ikAuth;
+           Ev.Text := NextField(S, P);
+           if not TryStrToInt(NextField(S, P), Ev.A) then Ev.A := 0;
+           if not TryStrToInt(NextField(S, P), Ev.B) then Ev.B := 0;
+         end;
     'm': begin
            Ev.Kind := ikMotion;
            if not TryStrToInt(NextField(S, P), Ev.A) then Exit;
