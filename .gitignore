@@ -1,0 +1,7 @@
+lib/
+demo/lib/
+demo/webdesktopdemo
+demo/webdesktopconsole
+demo/*.lps
+demo/*.res
+backup/

@@ -1,0 +1,212 @@
+object FormMain: TFormMain
+  Left = 300
+  Height = 560
+  Top = 200
+  Width = 760
+  Caption = 'WebDesktop - demo'
+  ClientHeight = 560
+  ClientWidth = 760
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  object PanelTop: TPanel
+    Left = 0
+    Height = 132
+    Top = 0
+    Width = 760
+    Align = alTop
+    BevelOuter = bvNone
+    ClientHeight = 132
+    ClientWidth = 760
+    TabOrder = 0
+    object LblRes: TLabel
+      Left = 12
+      Height = 17
+      Top = 14
+      Width = 70
+      Caption = 'Resolucao'
+    end
+    object EdWidth: TSpinEdit
+      Left = 96
+      Height = 27
+      Top = 10
+      Width = 80
+      MaxValue = 7680
+      MinValue = 320
+      TabOrder = 0
+      Value = 1280
+    end
+    object EdHeight: TSpinEdit
+      Left = 184
+      Height = 27
+      Top = 10
+      Width = 80
+      MaxValue = 4320
+      MinValue = 200
+      TabOrder = 1
+      Value = 720
+    end
+    object LblPort: TLabel
+      Left = 284
+      Height = 17
+      Top = 14
+      Width = 60
+      Caption = 'HTTP / WS'
+    end
+    object EdHttpPort: TSpinEdit
+      Left = 356
+      Height = 27
+      Top = 10
+      Width = 72
+      MaxValue = 65535
+      MinValue = 1
+      TabOrder = 2
+      Value = 8080
+    end
+    object EdWsPort: TSpinEdit
+      Left = 436
+      Height = 27
+      Top = 10
+      Width = 72
+      MaxValue = 65535
+      MinValue = 1
+      TabOrder = 3
+      Value = 9080
+    end
+    object LblCmd: TLabel
+      Left = 12
+      Height = 17
+      Top = 50
+      Width = 62
+      Caption = 'Comando'
+    end
+    object EdCommand: TEdit
+      Left = 96
+      Height = 27
+      Top = 46
+      Width = 652
+      Anchors = [akTop, akLeft, akRight]
+      TabOrder = 4
+      Text = 'xfwm4 --compositor=off & exec konsole'
+    end
+    object ChkAuth: TCheckBox
+      Left = 96
+      Height = 23
+      Top = 86
+      Width = 142
+      Caption = 'Exigir login'
+      Checked = True
+      State = cbChecked
+      TabOrder = 5
+    end
+    object EdUser: TEdit
+      Left = 240
+      Height = 27
+      Top = 84
+      Width = 110
+      TabOrder = 6
+      Text = 'admin'
+    end
+    object EdPass: TEdit
+      Left = 356
+      Height = 27
+      Top = 84
+      Width = 110
+      EchoMode = emPassword
+      PasswordChar = '*'
+      TabOrder = 7
+      Text = 'admin'
+    end
+    object BtnStart: TButton
+      Left = 620
+      Height = 31
+      Top = 82
+      Width = 128
+      Anchors = [akTop, akRight]
+      Caption = 'Ativar'
+      OnClick = BtnStartClick
+      TabOrder = 8
+    end
+  end
+  object Splitter1: TSplitter
+    Cursor = crVSplit
+    Left = 0
+    Height = 5
+    Top = 300
+    Width = 760
+    Align = alTop
+    ResizeAnchor = akTop
+  end
+  object LvSessions: TListView
+    Left = 0
+    Height = 168
+    Top = 132
+    Width = 760
+    Align = alTop
+    Columns = <
+      item
+        Caption = 'Sessao'
+        Width = 140
+      end
+      item
+        Caption = 'Usuario'
+        Width = 110
+      end
+      item
+        Caption = 'Display'
+        Width = 70
+      end
+      item
+        Caption = 'Resolucao'
+        Width = 100
+      end
+      item
+        Caption = 'Estado'
+        Width = 90
+      end
+      item
+        Caption = 'Clientes'
+        Width = 70
+      end
+      item
+        Caption = 'Ociosa (s)'
+        Width = 80
+      end>
+    PopupMenu = PopupSessions
+    ReadOnly = True
+    RowSelect = True
+    TabOrder = 1
+    ViewStyle = vsReport
+  end
+  object MemoLog: TMemo
+    Left = 0
+    Height = 255
+    Top = 305
+    Width = 760
+    Align = alClient
+    ReadOnly = True
+    ScrollBars = ssAutoBoth
+    TabOrder = 2
+  end
+  object TimerSessions: TTimer
+    Interval = 1000
+    OnTimer = TimerSessionsTimer
+    Left = 680
+    Top = 180
+  end
+  object PopupSessions: TPopupMenu
+    Left = 600
+    Top = 180
+    object MiOpen: TMenuItem
+      Caption = 'Abrir no navegador'
+      OnClick = MiOpenClick
+    end
+    object MiLaunch: TMenuItem
+      Caption = 'Executar comando na sessao...'
+      OnClick = MiLaunchClick
+    end
+    object MiClose: TMenuItem
+      Caption = 'Encerrar sessao'
+      OnClick = MiCloseClick
+    end
+  end
+end

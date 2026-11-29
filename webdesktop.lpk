@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <Package Version="5">
+    <Name Value="webdesktop"/>
+    <Type Value="RunAndDesignTime"/>
+    <Author Value="Fabio Luis Girardi"/>
+    <CompilerOptions>
+      <Version Value="11"/>
+      <SearchPaths>
+        <IncludeFiles Value="src"/>
+        <OtherUnitFiles Value="src"/>
+        <UnitOutputDirectory Value="lib/$(TargetCPU)-$(TargetOS)"/>
+      </SearchPaths>
+      <Parsing>
+        <SyntaxOptions>
+          <SyntaxMode Value="objfpc"/>
+        </SyntaxOptions>
+      </Parsing>
+      <CodeGeneration>
+        <Optimizations>
+          <OptimizationLevel Value="2"/>
+        </Optimizations>
+      </CodeGeneration>
+      <Other>
+        <CustomOptions Value="-dWEBDESKTOP"/>
+      </Other>
+    </CompilerOptions>
+    <Description Value="Desktop X11 virtual (Xvfb) transmitido para o navegador via HTTP/WebSocket, com login e gerenciamento de sessoes. Requer Xvfb, libXtst, libXfixes e libzstd."/>
+    <License Value="Modified LGPL"/>
+    <Version Major="0" Minor="1"/>
+    <Files>
+      <Item>
+        <Filename Value="src/webdesktopserver.pas"/>
+        <UnitName Value="WebDesktopServer"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_register.pas"/>
+        <HasRegisterProc Value="True"/>
+        <UnitName Value="wd_register"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_auth.pas"/>
+        <UnitName Value="wd_auth"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_session.pas"/>
+        <UnitName Value="wd_session"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_capture.pas"/>
+        <UnitName Value="wd_capture"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_xdisplay.pas"/>
+        <UnitName Value="wd_xdisplay"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_protocol.pas"/>
+        <UnitName Value="wd_protocol"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_simd.pas"/>
+        <UnitName Value="wd_simd"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_zstd.pas"/>
+        <UnitName Value="wd_zstd"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_xtest.pas"/>
+        <UnitName Value="wd_xtest"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_utils.pas"/>
+        <UnitName Value="wd_utils"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_clientfiles.inc"/>
+        <Type Value="Include"/>
+      </Item>
+    </Files>
+    <RequiredPkgs>
+      <Item>
+        <PackageName Value="syWebSocket"/>
+      </Item>
+      <Item>
+        <PackageName Value="laz_synapse"/>
+      </Item>
+      <Item>
+        <PackageName Value="FCL"/>
+      </Item>
+    </RequiredPkgs>
+    <UsageOptions>
+      <UnitPath Value="$(PkgOutDir)"/>
+    </UsageOptions>
+    <PublishOptions>
+      <Version Value="2"/>
+      <UseFileFilters Value="True"/>
+    </PublishOptions>
+  </Package>
+</CONFIG>

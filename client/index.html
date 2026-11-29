@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebDesktop</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1d21; color: #e6e6e6;
+               font: 14px system-ui, sans-serif; overflow: hidden; }
+  #screen { position: absolute; inset: 0; display: flex; align-items: center;
+            justify-content: center; }
+  #cv { background: #000; outline: none; image-rendering: pixelated; touch-action: none; }
+  #cv.fit { max-width: 100vw; max-height: 100vh; }
+  #bar { position: fixed; top: 0; left: 50%; transform: translate(-50%, -85%);
+         display: flex; gap: 6px; align-items: center; padding: 6px 10px;
+         background: rgba(30,32,36,.92); border: 1px solid #3a3d44; border-top: 0;
+         border-radius: 0 0 8px 8px; transition: transform .15s; z-index: 10; }
+  #bar:hover, #bar.pinned { transform: translate(-50%, 0); }
+  #bar button { background: #2d3037; color: inherit; border: 1px solid #454952;
+                border-radius: 5px; padding: 3px 9px; cursor: pointer; font: inherit; }
+  #bar button:hover { background: #3a3e47; }
+  #status { min-width: 110px; font-size: 12px; opacity: .85; }
+  #status::before { content: "\25CF  "; color: var(--c, #888); }
+  #overlay { position: fixed; inset: 0; display: flex; align-items: center;
+             justify-content: center; background: rgba(15,16,19,.75); z-index: 20; }
+  #overlay[hidden] { display: none; }
+  .card { background: #24272d; border: 1px solid #3a3d44; border-radius: 10px;
+          padding: 22px 24px; width: 290px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  .card h1 { font-size: 17px; margin: 0 0 14px; font-weight: 600; }
+  .card label { display: block; font-size: 12px; margin: 10px 0 4px; opacity: .8; }
+  .card input { width: 100%; box-sizing: border-box; padding: 7px 9px; border-radius: 6px;
+                border: 1px solid #454952; background: #1b1d21; color: inherit; font: inherit; }
+  .card button { margin-top: 16px; width: 100%; padding: 8px; border: 0; border-radius: 6px;
+                 background: #3d6fd6; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  .card .err { color: #ff8a80; font-size: 12px; min-height: 16px; margin-top: 10px; }
+  #msg { font-size: 15px; text-align: center; }
+</style>
+</head>
+<body>
+<div id="screen"><canvas id="cv" class="fit" tabindex="0" width="1" height="1"></canvas></div>
+
+<div id="bar">
+  <span id="status">desconectado</span>
+  <button id="btnScale" title="Alternar ajuste a janela / 1:1">Ajustar</button>
+  <button id="btnFull" title="Tela cheia">Tela cheia</button>
+  <button id="btnPin" title="Fixar barra">Fixar</button>
+  <button id="btnLogout" title="Sair" hidden>Sair</button>
+</div>
+
+<div id="overlay" hidden>
+  <form id="login" class="card" hidden autocomplete="on">
+    <h1>Entrar no desktop remoto</h1>
+    <label for="user">Usuario</label>
+    <input id="user" name="user" autocomplete="username" required>
+    <label for="pass">Senha</label>
+    <input id="pass" name="password" type="password" autocomplete="current-password">
+    <button type="submit">Entrar</button>
+    <div class="err" id="loginErr"></div>
+  </form>
+  <div id="msg" class="card" hidden></div>
+</div>
+
+<script src="fzstd.js"></script>
+<script src="webdesktop.js"></script>
+</body>
+</html>
