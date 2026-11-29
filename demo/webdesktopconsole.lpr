@@ -2,8 +2,8 @@ program webdesktopconsole;
 
 { Exemplo de uso do TWebDesktopServer sem LCL (servico/daemon).
   Uso: webdesktopconsole [comando] [segundos]
-  Variaveis: WD_USERS  lista "usuario:senha[:admin],..."
-                       (padrao "admin:admin:admin,ana:ana,bruno:bruno")
+  Variaveis: WD_USERS  lista "usuario:senha[:uid][:admin],..."
+                       (padrao "admin:admin:1000:admin,ana:ana:1001,bruno:bruno:1002")
              WD_HOMES  diretorio base dos HOMEs por usuario ('' = HOME real)
              WD_NOAUTH=1, WD_W, WD_H, WD_HTTP, WD_WSPORT (portas) }
 
@@ -38,7 +38,9 @@ var
   Secs: Integer;
   UserList: String;
   Parts: TStringArray;
-  i: Integer;
+  i, k: Integer;
+  Uid: String;
+  Admin: Boolean;
   T0: QWord;
 begin
   fpSignal(SIGINT, @OnSignal);
@@ -46,12 +48,16 @@ begin
   H := THandlers.Create;
   Users := TWDUserListAuthenticator.Create(nil);
   UserList := GetEnvironmentVariable('WD_USERS');
-  if UserList = '' then UserList := 'admin:admin:admin,ana:ana,bruno:bruno';
+  if UserList = '' then UserList := 'admin:admin:1000:admin,ana:ana:1001,bruno:bruno:1002';
   for i := 0 to High(UserList.Split(',')) do begin
     Parts := Trim(UserList.Split(',')[i]).Split(':');
-    if (Length(Parts) >= 2) and (Parts[0] <> '') then
-      Users.AddUser(Parts[0], TWDUserListAuthenticator.HashPassword(Parts[1]),
-        (Length(Parts) > 2) and SameText(Parts[2], 'admin'));
+    if (Length(Parts) < 2) or (Parts[0] = '') then Continue;
+    Uid := '';
+    Admin := False;
+    for k := 2 to High(Parts) do
+      if SameText(Parts[k], 'admin') then Admin := True
+      else Uid := Parts[k];
+    Users.AddUser(Parts[0], TWDUserListAuthenticator.HashPassword(Parts[1]), Admin, Uid);
   end;
 
   WD := TWebDesktopServer.Create(nil);

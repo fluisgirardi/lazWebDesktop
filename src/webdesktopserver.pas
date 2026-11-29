@@ -873,9 +873,10 @@ begin
     Js := '';
     for i := 0 to High(List) do begin
       if Js <> '' then Js := Js + ',';
-      Js := Js + Format('{"id":%s,"user":%s,"display":%s,"w":%d,"h":%d,"state":%d,' +
+      Js := Js + Format('{"id":%s,"user":%s,"uid":%s,"display":%s,"w":%d,"h":%d,"state":%d,' +
         '"clients":%d,"created":%s,"idle":%d}',
-        [JSONStr(List[i].Id), JSONStr(List[i].UserName), JSONStr(List[i].DisplayName),
+        [JSONStr(List[i].Id), JSONStr(List[i].UserName), JSONStr(List[i].UserId),
+         JSONStr(List[i].DisplayName),
          List[i].Width, List[i].Height, Ord(List[i].State), List[i].Clients,
          JSONStr(FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', List[i].CreatedAt)),
          List[i].IdleSeconds]);

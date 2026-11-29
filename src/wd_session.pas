@@ -35,6 +35,7 @@ type
   TWDSessionInfo = record
     Id: String;
     UserName: String;
+    UserId: String;
     DisplayName: String;
     Width, Height: Integer;
     State: TWDSessionState;
@@ -237,7 +238,11 @@ begin
       FDisplay.HomeDir := IncludeTrailingPathDelimiter(AManager.UserHomeBase) +
         SafeFileName(AAuth.UserName);
   end;
-  FDisplay.ExtraEnv.Values['WEBDESKTOP_USER'] := AAuth.UserName;
+  // identidade do usuario web para os apps da sessao (o USER/LOGNAME/UID do
+  // SO continuam sendo os do processo servidor)
+  if FAuth.UserId = '' then FAuth.UserId := FAuth.UserName;
+  FDisplay.ExtraEnv.Values['WEBDESKTOP_USER'] := FAuth.UserName;
+  FDisplay.ExtraEnv.Values['WEBDESKTOP_UID'] := FAuth.UserId;
   FDisplay.ExtraEnv.Values['WEBDESKTOP_SESSION'] := FId;
 end;
 
@@ -312,8 +317,9 @@ end;
 procedure TWDSession.SendHello(Client: TObject);
 begin
   FManager.FTransport.SendText(Client, Format(
-    '{"t":"hello","session":"%s","user":"%s","display":"%s","w":%d,"h":%d}',
-    [FId, JSONEscape(FAuth.UserName), FDisplay.DisplayName, FWidth, FHeight]));
+    '{"t":"hello","session":"%s","user":"%s","uid":"%s","display":"%s","w":%d,"h":%d}',
+    [FId, JSONEscape(FAuth.UserName), JSONEscape(FAuth.UserId), FDisplay.DisplayName,
+     FWidth, FHeight]));
 end;
 
 procedure TWDSession.CaptureSend(Client: TObject; const Data: TBytes);
@@ -441,6 +447,7 @@ function TWDSession.Info: TWDSessionInfo;
 begin
   Result.Id := FId;
   Result.UserName := FAuth.UserName;
+  Result.UserId := FAuth.UserId;
   Result.DisplayName := FDisplay.DisplayName;
   Result.Width := FWidth;
   Result.Height := FHeight;

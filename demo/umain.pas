@@ -83,8 +83,10 @@ end;
 
 procedure TFormMain.BtnStartClick(Sender: TObject);
 var
-  i: Integer;
+  i, k, NextUid: Integer;
   Parts: TStringArray;
+  Uid: String;
+  Admin: Boolean;
 begin
   if FServer.Active then begin
     Screen.Cursor := crHourGlass;
@@ -98,13 +100,23 @@ begin
     Exit;
   end;
 
-  // usuario:senha[:admin]; admin pode usar /api/sessions
+  // usuario:senha[:uid][:admin]; admin pode usar /api/sessions;
+  // sem uid, numera a partir de 1001 (exportado como WEBDESKTOP_UID)
   FUsers.Users.Clear;
+  NextUid := 1001;
   for i := 0 to MemoUsers.Lines.Count - 1 do begin
     Parts := Trim(MemoUsers.Lines[i]).Split(':');
     if (Length(Parts) < 2) or (Parts[0] = '') then Continue;
-    FUsers.AddUser(Parts[0], TWDUserListAuthenticator.HashPassword(Parts[1]),
-      (Length(Parts) > 2) and SameText(Parts[2], 'admin'));
+    Uid := '';
+    Admin := False;
+    for k := 2 to High(Parts) do
+      if SameText(Parts[k], 'admin') then Admin := True
+      else if Parts[k] <> '' then Uid := Parts[k];
+    if Uid = '' then begin
+      Uid := IntToStr(NextUid);
+      Inc(NextUid);
+    end;
+    FUsers.AddUser(Parts[0], TWDUserListAuthenticator.HashPassword(Parts[1]), Admin, Uid);
   end;
   if ChkAuth.Checked and (FUsers.Users.Count = 0) then begin
     ShowMessage('Cadastre ao menos um usuario (usuario:senha).');
@@ -155,7 +167,7 @@ begin
     for i := 0 to High(List) do begin
       It := LvSessions.Items.Add;
       It.Caption := List[i].Id;
-      It.SubItems.Add(List[i].UserName);
+      It.SubItems.Add(Format('%s (uid %s)', [List[i].UserName, List[i].UserId]));
       It.SubItems.Add(List[i].DisplayName);
       It.SubItems.Add(Format('%dx%d', [List[i].Width, List[i].Height]));
       It.SubItems.Add(StateNames[List[i].State]);

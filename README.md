@@ -51,7 +51,7 @@ para servir os arquivos do disco durante o desenvolvimento).
 
 Com `SessionPolicy = spPerUser` cada usuário recebe o próprio Xvfb (reconectar
 retoma o mesmo desktop). Para testar, cadastre vários usuários (no demo LCL,
-um por linha `usuario:senha[:admin]`; no console, `WD_USERS="ana:1,bruno:2"`)
+um por linha `usuario:senha[:uid][:admin]`; no console, `WD_USERS="ana:1:1001,bruno:2:1002"`)
 e entre com cada um em uma aba/janela anônima diferente — o token fica no
 `sessionStorage`, que é por aba.
 
@@ -64,7 +64,7 @@ O que cada sessão tem de próprio:
 | `XDG_RUNTIME_DIR` | `<runtime da sessão>/run` (0700), apagado ao encerrar |
 | D-Bus de sessão | `dbus-daemon` próprio: apps "instância única" (navegador, Dolphin, Nautilus…) não abrem janela no desktop de outro usuário |
 | `HOME` | `UserHomeBase/<usuario>` (criado de `/etc/skel`) ou `TWDUserItem.HomeDir`; vazio = HOME real do processo |
-| Variáveis extras | `WEBDESKTOP_USER`, `WEBDESKTOP_SESSION` |
+| Identidade do usuário web | `WEBDESKTOP_USER` (login), `WEBDESKTOP_UID` (`TWDAuthInfo.UserId` / `TWDUserItem.UserId`; vazio = login), `WEBDESKTOP_SESSION` |
 
 Limite: todos os processos ainda rodam com o **mesmo usuário do SO** — um
 usuário que abra um terminal consegue ler os arquivos do outro. Isolamento de

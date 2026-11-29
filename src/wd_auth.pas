@@ -22,6 +22,9 @@ type
     (0 / '' = usar o padrao do TWebDesktopServer). }
   TWDAuthInfo = record
     UserName: String;
+    { Identificador do usuario no seu sistema (id do banco, uidNumber do LDAP,
+      GUID...). Exportado para a sessao como WEBDESKTOP_UID ('' = UserName). }
+    UserId: String;
     IsAdmin: Boolean;
     Width, Height: Integer;
     SessionCommand: String;
@@ -44,7 +47,7 @@ type
 
   TWDUserItem = class(TCollectionItem)
   private
-    FUserName, FPassword, FSessionCommand, FHomeDir, FSystemUser: String;
+    FUserName, FUserId, FPassword, FSessionCommand, FHomeDir, FSystemUser: String;
     FEnabled, FIsAdmin: Boolean;
     FWidth, FHeight: Integer;
   protected
@@ -54,6 +57,7 @@ type
     procedure Assign(Source: TPersistent); override;
   published
     property UserName: String read FUserName write FUserName;
+    property UserId: String read FUserId write FUserId;
     { Texto puro ou 'sha256:<hex minusculo>' }
     property Password: String read FPassword write FPassword;
     property Enabled: Boolean read FEnabled write FEnabled default True;
@@ -90,7 +94,8 @@ type
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     { Use estes metodos para alterar a lista com o servidor ativo (thread-safe). }
-    procedure AddUser(const AUserName, APassword: String; AIsAdmin: Boolean = False);
+    procedure AddUser(const AUserName, APassword: String; AIsAdmin: Boolean = False;
+      const AUserId: String = '');
     procedure RemoveUser(const AUserName: String);
     class function HashPassword(const APassword: String): String;
   published
@@ -157,6 +162,7 @@ begin
   if Source is TWDUserItem then begin
     S := TWDUserItem(Source);
     FUserName := S.FUserName;
+    FUserId := S.FUserId;
     FPassword := S.FPassword;
     FEnabled := S.FEnabled;
     FIsAdmin := S.FIsAdmin;
@@ -241,6 +247,7 @@ begin
     else
       Result := SecureEquals(Stored, APassword);
     if Result then begin
+      AInfo.UserId := U.UserId;
       AInfo.IsAdmin := U.IsAdmin;
       AInfo.Width := U.Width;
       AInfo.Height := U.Height;
@@ -254,7 +261,7 @@ begin
 end;
 
 procedure TWDUserListAuthenticator.AddUser(const AUserName, APassword: String;
-  AIsAdmin: Boolean);
+  AIsAdmin: Boolean; const AUserId: String);
 var
   U: TWDUserItem;
 begin
@@ -265,6 +272,7 @@ begin
     U.UserName := AUserName;
     U.Password := APassword;
     U.IsAdmin := AIsAdmin;
+    U.UserId := AUserId;
   finally
     LeaveCriticalSection(FLock);
   end;

@@ -108,13 +108,13 @@ object FormMain: TFormMain
     object MemoUsers: TMemo
       Left = 96
       Height = 70
-      Hint = 'Um por linha: usuario:senha[:admin]. Cada usuario ganha o proprio desktop.'
+      Hint = 'Um por linha: usuario:senha[:uid][:admin]. Cada usuario ganha o proprio desktop.'
       Top = 116
       Width = 220
       Lines.Strings = (
-        'admin:admin:admin'
-        'ana:ana'
-        'bruno:bruno'
+        'admin:admin:1000:admin'
+        'ana:ana:1001'
+        'bruno:bruno:1002'
       )
       ParentShowHint = False
       ScrollBars = ssAutoVertical
@@ -127,7 +127,7 @@ object FormMain: TFormMain
       Top = 120
       Width = 280
       AutoSize = False
-      Caption = 'usuario:senha[:admin] - um por linha.'#10'Cada usuario recebe um Xvfb proprio.'#10'Use abas/janelas anonimas diferentes.'
+      Caption = 'usuario:senha[:uid][:admin] - um por linha.'#10'Cada usuario recebe um Xvfb proprio.'#10'Use abas/janelas anonimas diferentes.'
       WordWrap = True
     end
     object ChkHome: TCheckBox
@@ -176,7 +176,7 @@ object FormMain: TFormMain
       end
       item
         Caption = 'Usuario'
-        Width = 110
+        Width = 150
       end
       item
         Caption = 'Display'
