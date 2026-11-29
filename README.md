@@ -70,6 +70,20 @@ Limite: todos os processos ainda rodam com o **mesmo usuário do SO** — um
 usuário que abra um terminal consegue ler os arquivos do outro. Isolamento de
 permissões exige rodar a sessão como outro usuário do SO (`SystemUser`, TODO).
 
+**Fim do programa = logout.** Com `CloseSessionOnAppExit` (padrão `True`), quando
+o programa principal (`SessionCommand`) termina, a sessão inteira é encerrada
+(gerenciador de janelas e apps abertos depois morrem junto), o token usado é
+revogado e o navegador volta para a tela de login. Só o programa principal
+conta: apps abertos via `LaunchInSession` não seguram a sessão. Encerrar por
+`CloseSession` (admin) também faz logout; sessão ociosa expirada não.
+
+**Fim do programa = logout.** Com `CloseSessionOnAppExit` (padrão `True`), quando
+o programa principal (`SessionCommand`) termina, a sessão inteira é encerrada
+(gerenciador de janelas e apps abertos depois morrem junto), o token usado é
+revogado e o navegador volta para a tela de login. Só o programa principal
+conta: apps abertos via `LaunchInSession` não seguram a sessão. Encerrar por
+`CloseSession` (admin) também faz logout; sessão ociosa expirada não.
+
 Se o processo servidor morrer sem desativar (kill -9, crash, "parar" no
 depurador), o próximo `Activate` encerra os Xvfb/dbus/apps órfãos e apaga os
 diretórios de runtime deles.

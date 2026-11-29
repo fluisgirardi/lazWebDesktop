@@ -139,8 +139,17 @@
         break;
       case 'bye':
         wantClose = true;
-        showMessage(m.reason || 'Sessao encerrada');
         setStatus('encerrada', '#888');
+        if (m.logout && cfg.auth) {
+          // programa principal terminou: logout (login revogado no servidor)
+          token = '';
+          sessionStorage.removeItem('wd_token');
+          showLogin(m.reason || 'Sessao encerrada');
+        } else if (m.logout) {
+          // sem autenticacao: oferece iniciar nova sessao
+          showMessage((m.reason || 'Sessao encerrada') + ' - clique para iniciar novamente');
+          $('msg').onclick = () => { $('msg').onclick = null; showMessage('Iniciando sessao...'); connect(); };
+        } else showMessage(m.reason || 'Sessao encerrada');
         break;
     }
   }

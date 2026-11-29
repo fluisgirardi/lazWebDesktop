@@ -181,6 +181,9 @@ type
     property MaxSessions: Integer read FMaxSessions write FMaxSessions default 0;
     { Segundos que uma sessao sem clientes sobrevive. -1 = para sempre. }
     property DisconnectTimeout: Integer read FDisconnectTimeout write FDisconnectTimeout default 300;
+    { Quando o programa principal (SessionCommand) termina, a sessao inteira
+      e encerrada (WM e demais apps junto) e o usuario faz logout: o token
+      usado e revogado e o navegador volta para a tela de login. }
     property CloseSessionOnAppExit: Boolean read FCloseSessionOnAppExit write FCloseSessionOnAppExit default True;
     property RequireAuthentication: Boolean read FRequireAuthentication write FRequireAuthentication default True;
     property Authenticator: TWDCustomAuthenticator read FAuthenticator write SetAuthenticator;
@@ -338,7 +341,7 @@ end;
 procedure TWDHousekeeper.Execute;
 begin
   while not Terminated do begin
-    RTLEventWaitFor(FWake, 1000);
+    RTLEventWaitFor(FWake, 500);
     if Terminated then Break;
     try
       FOwner.FSessions.Housekeep;

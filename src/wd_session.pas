@@ -77,6 +77,9 @@ type
     FLock: TRTLCriticalSection;
     FFailReason: String;
     FClosing: Boolean;   // protegido pelo FLock do gerenciador
+    FLogoutOnClose: Boolean; // decidido pelo Housekeep
+    FMainApp: TObject;   // TProcess do SessionCommand (pertence ao FDisplay)
+    FTokens: TStringList; // tokens que anexaram clientes (revogados no logout)
     procedure RunStart;  // executado na thread FStarter
     procedure SendHello(Client: TObject);
     procedure CaptureSend(Client: TObject; const Data: TBytes);
@@ -88,7 +91,11 @@ type
     procedure AttachClient(Client: TObject);
     procedure DetachClient(Client: TObject);
     procedure HandleInput(Client: TObject; const Ev: TWDInputEvent);
-    procedure Shutdown(const AReason: String);
+    { ALogout: o cliente volta para a tela de login e os tokens usados nesta
+      sessao sao revogados (recarregar a pagina nao recria a sessao). }
+    procedure Shutdown(const AReason: String; ALogout: Boolean = False);
+    { True quando o programa principal (SessionCommand) terminou. }
+    function MainAppExited(out AExitCode: Integer): Boolean;
     function ClientCount: Integer;
     function Info: TWDSessionInfo;
     { Executa um comando adicional dentro do desktop desta sessao. }
@@ -163,7 +170,7 @@ type
 implementation
 
 uses
-  wd_utils;
+  Process, wd_utils;
 
 type
   TWDStarterThread = class(TThread)
@@ -199,6 +206,9 @@ begin
   FCreatedAt := Now;
   FClients := TList.Create;
   FPending := TList.Create;
+  FTokens := TStringList.Create;
+  FTokens.Sorted := True;
+  FTokens.Duplicates := dupIgnore;
   InitCriticalSection(FLock);
 
   FWidth := AAuth.Width;
@@ -237,6 +247,7 @@ begin
   FreeAndNil(FDisplay);
   FClients.Free;
   FPending.Free;
+  FTokens.Free;
   DoneCriticalSection(FLock);
   inherited Destroy;
 end;
@@ -256,9 +267,12 @@ begin
     FFailReason := 'Falha ao iniciar o display virtual: ' + FDisplay.LastError;
     FManager.Log(FFailReason);
   end
-  else if (FCommand <> '') and (FDisplay.LaunchApp(FCommand) = nil) then begin
-    FFailReason := FDisplay.LastError;
-    FManager.Log(FFailReason);
+  else if FCommand <> '' then begin
+    FMainApp := FDisplay.LaunchApp(FCommand);
+    if FMainApp = nil then begin
+      FFailReason := FDisplay.LastError;
+      FManager.Log(FFailReason);
+    end;
   end;
 
   EnterCriticalSection(FLock);
@@ -363,7 +377,14 @@ begin
   end;
 end;
 
-procedure TWDSession.Shutdown(const AReason: String);
+function TWDSession.MainAppExited(out AExitCode: Integer): Boolean;
+begin
+  AExitCode := 0;
+  Result := (FMainApp <> nil) and not TProcess(FMainApp).Running;
+  if Result then AExitCode := TProcess(FMainApp).ExitStatus;
+end;
+
+procedure TWDSession.Shutdown(const AReason: String; ALogout: Boolean);
 var
   i: Integer;
   Msg: String;
@@ -378,7 +399,11 @@ begin
     FCapture.WaitFor;
   end;
   // 2) avisa e fecha clientes (sob FLock: DetachClient aguarda, cliente vivo)
-  Msg := '{"t":"bye","reason":"' + JSONEscape(AReason) + '"}';
+  Msg := '{"t":"bye","reason":"' + JSONEscape(AReason) + '","logout":' +
+    BoolToStr(ALogout, 'true', 'false') + '}';
+  if ALogout then
+    for i := 0 to FTokens.Count - 1 do
+      FManager.FTokens.Revoke(FTokens[i]);
   EnterCriticalSection(FLock);
   try
     for i := 0 to FClients.Count - 1 do begin
@@ -396,7 +421,8 @@ begin
     LeaveCriticalSection(FLock);
   end;
   FreeAndNil(FCapture);
-  // 3) derruba processos e o X virtual
+  // 3) derruba processos e o X virtual (o FDisplay libera o FMainApp)
+  FMainApp := nil;
   if Assigned(FDisplay) then
     FDisplay.Stop;
 end;
@@ -588,6 +614,7 @@ begin
       end;
       C.SessionId := S.Id;
       C.UserName := Info.UserName;
+      if Ev.Text <> '' then S.FTokens.Add(Ev.Text);
       S.AttachClient(Handle);
       Attached := True;
       Log(Format('Cliente de "%s" anexado a sessao %s', [Info.UserName, S.Id]));
@@ -671,7 +698,7 @@ begin
   Result := S <> nil;
   if not Result then Exit;
   Log(Format('Encerrando sessao %s: %s', [AId, AReason]));
-  S.Shutdown(AReason);
+  S.Shutdown(AReason, True);
   RemoveAndFree(S);
 end;
 
@@ -694,6 +721,7 @@ var
   S: TWDSession;
   ToClose: TStringList;
   Now_: QWord;
+  Code: Integer;
 begin
   FTokens.Purge;
   Now_ := GetTickCount64;
@@ -709,10 +737,16 @@ begin
           ssFailed, ssClosed:
             if S.ClientCount = 0 then ToClose.AddObject('Falha ao iniciar', S);
           ssRunning:
-            if not S.Display.Running then
-              ToClose.AddObject('O servidor X da sessao terminou', S)
-            else if CloseOnAppExit and not S.Display.AnyAppRunning then
-              ToClose.AddObject('A aplicacao da sessao foi encerrada', S)
+            if not S.Display.Running then begin
+              S.FLogoutOnClose := True;
+              ToClose.AddObject('O servidor X da sessao terminou', S);
+            end
+            else if CloseOnAppExit and S.MainAppExited(Code) then begin
+              // so o programa principal conta: apps abertos depois (via
+              // LaunchInSession ou pelo proprio usuario) morrem junto
+              S.FLogoutOnClose := True;
+              ToClose.AddObject(Format('O programa foi encerrado (codigo %d)', [Code]), S);
+            end
             else if S.ClientCount > 0 then
               S.FIdleSince := 0
             else if S.FIdleSince = 0 then
@@ -730,7 +764,8 @@ begin
     for i := 0 to ToClose.Count - 1 do begin
       S := TWDSession(ToClose.Objects[i]);
       Log(Format('Encerrando sessao %s: %s', [S.Id, ToClose[i]]));
-      S.Shutdown(ToClose[i]);
+      // fim do programa/X = logout; ociosa/falha nao: o login continua valido
+      S.Shutdown(ToClose[i], S.FLogoutOnClose);
       RemoveAndFree(S);
     end;
   finally
