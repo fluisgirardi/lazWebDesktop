@@ -10,12 +10,12 @@ object FormMain: TFormMain
   OnDestroy = FormDestroy
   object PanelTop: TPanel
     Left = 0
-    Height = 132
+    Height = 196
     Top = 0
     Width = 760
     Align = alTop
     BevelOuter = bvNone
-    ClientHeight = 132
+    ClientHeight = 196
     ClientWidth = 760
     TabOrder = 0
     object LblRes: TLabel
@@ -98,23 +98,50 @@ object FormMain: TFormMain
       State = cbChecked
       TabOrder = 5
     end
-    object EdUser: TEdit
-      Left = 240
-      Height = 27
-      Top = 84
-      Width = 110
-      TabOrder = 6
-      Text = 'admin'
+    object LblUsers: TLabel
+      Left = 12
+      Height = 17
+      Top = 120
+      Width = 62
+      Caption = 'Usuarios'
     end
-    object EdPass: TEdit
-      Left = 356
-      Height = 27
-      Top = 84
-      Width = 110
-      EchoMode = emPassword
-      PasswordChar = '*'
+    object MemoUsers: TMemo
+      Left = 96
+      Height = 70
+      Hint = 'Um por linha: usuario:senha[:admin]. Cada usuario ganha o proprio desktop.'
+      Top = 116
+      Width = 220
+      Lines.Strings = (
+        'admin:admin:admin'
+        'ana:ana'
+        'bruno:bruno'
+      )
+      ParentShowHint = False
+      ScrollBars = ssAutoVertical
+      ShowHint = True
+      TabOrder = 6
+    end
+    object LblUsersHelp: TLabel
+      Left = 326
+      Height = 51
+      Top = 120
+      Width = 280
+      AutoSize = False
+      Caption = 'usuario:senha[:admin] - um por linha.'#10'Cada usuario recebe um Xvfb proprio.'#10'Use abas/janelas anonimas diferentes.'
+      WordWrap = True
+    end
+    object ChkHome: TCheckBox
+      Left = 240
+      Height = 23
+      Hint = 'HOME de cada usuario em ~/.local/share/webdesktop/homes/<usuario>'
+      Top = 86
+      Width = 220
+      Caption = 'HOME separado por usuario'
+      Checked = True
+      ParentShowHint = False
+      ShowHint = True
+      State = cbChecked
       TabOrder = 7
-      Text = 'admin'
     end
     object BtnStart: TButton
       Left = 620
@@ -131,7 +158,7 @@ object FormMain: TFormMain
     Cursor = crVSplit
     Left = 0
     Height = 5
-    Top = 300
+    Top = 364
     Width = 760
     Align = alTop
     ResizeAnchor = akTop
@@ -139,7 +166,7 @@ object FormMain: TFormMain
   object LvSessions: TListView
     Left = 0
     Height = 168
-    Top = 132
+    Top = 196
     Width = 760
     Align = alTop
     Columns = <
@@ -179,8 +206,8 @@ object FormMain: TFormMain
   end
   object MemoLog: TMemo
     Left = 0
-    Height = 255
-    Top = 305
+    Height = 191
+    Top = 369
     Width = 760
     Align = alClient
     ReadOnly = True

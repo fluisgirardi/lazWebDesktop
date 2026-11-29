@@ -129,6 +129,8 @@ type
     SessionCommand: String;
     XServerCommand, XServerArgs: String;
     DisplayBase: Integer;
+    IsolateSessions: Boolean;          // ambiente/runtime/D-Bus proprios
+    UserHomeBase: String;              // '' = HOME real do processo
     MaxFPS, CompressionLevel: Integer;
     Policy: TWDSessionPolicy;
     MaxSessions: Integer;              // 0 = ilimitado
@@ -215,6 +217,18 @@ begin
   FDisplay.DisplayBase := AManager.DisplayBase;
   FDisplay.XServerCommand := AManager.XServerCommand;
   FDisplay.XServerArgs := AManager.XServerArgs;
+  FDisplay.IsolateEnvironment := AManager.IsolateSessions;
+  if AAuth.HomeDir <> '' then
+    FDisplay.HomeDir := AAuth.HomeDir
+  else if AManager.UserHomeBase <> '' then begin
+    if AManager.Policy = spShared then
+      FDisplay.HomeDir := IncludeTrailingPathDelimiter(AManager.UserHomeBase) + 'shared'
+    else
+      FDisplay.HomeDir := IncludeTrailingPathDelimiter(AManager.UserHomeBase) +
+        SafeFileName(AAuth.UserName);
+  end;
+  FDisplay.ExtraEnv.Values['WEBDESKTOP_USER'] := AAuth.UserName;
+  FDisplay.ExtraEnv.Values['WEBDESKTOP_SESSION'] := FId;
 end;
 
 destructor TWDSession.Destroy;
@@ -434,6 +448,7 @@ begin
   XServerCommand := 'Xvfb';
   XServerArgs := '-nolisten tcp -noreset';
   DisplayBase := 100;
+  IsolateSessions := True;
   MaxFPS := 20;
   CompressionLevel := 1;
   Policy := spPerUser;

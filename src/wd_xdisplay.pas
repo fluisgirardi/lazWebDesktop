@@ -7,7 +7,16 @@ unit wd_xdisplay;
   - Gera um cookie MIT-MAGIC-COOKIE-1 proprio e um arquivo Xauthority por
     sessao (o display nao fica aberto para outros usuarios locais).
   - Processos da sessao rodam em um novo grupo de processos (setsid), assim
-    Stop encerra a arvore inteira. }
+    Stop encerra a arvore inteira.
+  - Isolamento (IsolateEnvironment, padrao True): os apps recebem um ambiente
+    limpo (nada da sessao grafica/SSH/D-Bus do processo servidor vaza), um
+    XDG_RUNTIME_DIR proprio e um dbus-daemon de sessao proprio. Assim apps
+    "instancia unica" (navegadores, gerenciadores de arquivos, terminais KDE/
+    GNOME...) de um usuario nao abrem janelas no desktop de outro.
+  - HomeDir: se definido, vira o HOME dos apps (criado a partir de /etc/skel).
+    Configuracoes, historico, perfis de navegador etc. ficam separados.
+    Obs.: todos continuam rodando com o mesmo usuario do SO; isolamento de
+    permissoes de arquivo exige SystemUser (ver TODO em wd_session). }
 
 {$mode objfpc}{$H+}
 
@@ -26,12 +35,18 @@ type
     FDisplayBase, FDisplayNumber: Integer;
     FXServerCommand, FXServerArgs: String;
     FRuntimeDir: String;
+    FOwnRuntimeDir: Boolean;  // criado por nos: pode ser apagado no Stop
     FAuthFile: String;
     FCookie: array[0..15] of Byte;
     FXServer: TProcess;
     FApps: TList;  // TProcess
     FAppsLock: TRTLCriticalSection;
     FLastError: String;
+    FIsolate: Boolean;
+    FHomeDir: String;
+    FExtraEnv: TStringList;
+    FBus: TProcess;
+    FBusAddress: String;
     procedure ForkSetSid(Sender: TObject);
     function PickDisplayNumber: Integer;
     procedure ReleaseDisplayNumber;
@@ -39,6 +54,10 @@ type
     procedure WriteAuthFile;
     function WaitReady(TimeoutMs: Integer): Boolean;
     procedure KillProcessGroup(P: TProcess);
+    function AppRuntimeDir: String;
+    function BuildEnvironment: TStringList;
+    function PrepareHome: Boolean;
+    procedure StartBus;
   public
     constructor Create;
     destructor Destroy; override;
@@ -64,11 +83,32 @@ type
     property RuntimeDir: String read FRuntimeDir write FRuntimeDir;
     property AuthFile: String read FAuthFile;
     property LastError: String read FLastError;
+    { Diretorio base onde ficam os runtime dirs das sessoes. }
+    class function RuntimeBase: String;
+    { Encerra restos de servidores que morreram sem Stop (kill -9, crash,
+      "parar" no depurador): Xvfb, dbus-daemon e apps cujo runtime dir
+      pertence a um PID que nao existe mais. Retorna quantos foram limpos. }
+    class function CleanupStale(ALog: TStrings = nil): Integer;
+    property IsolateEnvironment: Boolean read FIsolate write FIsolate;
+    property HomeDir: String read FHomeDir write FHomeDir;
+    { Variaveis extras (NOME=valor) para todos os apps desta sessao. }
+    property ExtraEnv: TStringList read FExtraEnv;
+    property BusAddress: String read FBusAddress;
   end;
 
 implementation
 
+uses
+  wd_utils;
+
 const
+  { Variaveis do processo servidor que os apps herdam no modo isolado.
+    Todo o resto (DBUS_*, SSH_AUTH_SOCK, SESSION_MANAGER, XDG_SESSION_*,
+    WAYLAND_DISPLAY, tokens em variaveis...) fica de fora. }
+  ENV_KEEP: array[0..10] of String = ('PATH', 'LANG', 'LANGUAGE', 'USER',
+    'LOGNAME', 'SHELL', 'TZ', 'XDG_DATA_DIRS', 'XDG_CONFIG_DIRS', 'HOSTNAME',
+    'HOME');
+
   COOKIE_NAME = 'MIT-MAGIC-COOKIE-1';
 
 var
@@ -90,12 +130,15 @@ begin
   FRuntimeDir := '';
   FApps := TList.Create;
   InitCriticalSection(FAppsLock);
+  FIsolate := True;
+  FExtraEnv := TStringList.Create;
 end;
 
 destructor TWDVirtualDisplay.Destroy;
 begin
   Stop;
   FApps.Free;
+  FExtraEnv.Free;
   DoneCriticalSection(FAppsLock);
   inherited Destroy;
 end;
@@ -239,10 +282,9 @@ begin
   end;
 
   if FRuntimeDir = '' then begin
-    Base := GetEnvironmentVariable('XDG_RUNTIME_DIR');
-    if Base = '' then Base := GetTempDir(False);
-    FRuntimeDir := IncludeTrailingPathDelimiter(Base) +
+    FRuntimeDir := RuntimeBase +
       Format('webdesktop-%d-%d', [fpGetPid, FDisplayNumber]);
+    FOwnRuntimeDir := True;
   end;
   FRuntimeDir := IncludeTrailingPathDelimiter(FRuntimeDir);
   ForceDirectories(FRuntimeDir);
@@ -287,7 +329,226 @@ begin
     Stop;
     Exit;
   end;
+
+  if FIsolate then begin
+    ForceDirectories(AppRuntimeDir);
+    fpChmod(AppRuntimeDir, &700);
+  end;
+  if not PrepareHome then begin
+    Stop;
+    Exit;
+  end;
+  if FIsolate then StartBus;
   Result := True;
+end;
+
+class function TWDVirtualDisplay.RuntimeBase: String;
+begin
+  Result := GetEnvironmentVariable('XDG_RUNTIME_DIR');
+  if Result = '' then Result := GetTempDir(False);
+  Result := IncludeTrailingPathDelimiter(Result);
+end;
+
+function ReadProcCmdline(const APid: String): String;
+var
+  F: THandle;
+  Buf: array[0..4095] of Char;
+  N, i: Integer;
+begin
+  Result := '';
+  F := FileOpen('/proc/' + APid + '/cmdline', fmOpenRead);
+  if F = THandle(-1) then Exit;
+  N := FileRead(F, Buf, SizeOf(Buf));
+  FileClose(F);
+  if N <= 0 then Exit;
+  for i := 0 to N - 1 do
+    if Buf[i] = #0 then Buf[i] := ' ';
+  SetString(Result, PChar(@Buf[0]), N);
+end;
+
+function ReadProcEnvHas(const APid, ANeedle: String): Boolean;
+var
+  S: TFileStream;
+  Data: String;
+begin
+  Result := False;
+  try
+    S := TFileStream.Create('/proc/' + APid + '/environ', fmOpenRead);
+    try
+      SetLength(Data, 65536);
+      SetLength(Data, S.Read(Data[1], Length(Data)));
+    finally
+      S.Free;
+    end;
+    Result := Pos(ANeedle, Data) > 0;
+  except
+  end;
+end;
+
+class function TWDVirtualDisplay.CleanupStale(ALog: TStrings): Integer;
+var
+  Base, Dir, Rest: String;
+  SR, PR: TSearchRec;
+  OwnerPid, N, Round: Integer;
+  Pids: TList;
+  P: PtrInt;
+  i: Integer;
+begin
+  Result := 0;
+  Base := RuntimeBase;
+  Pids := TList.Create;
+  try
+    if FindFirst(Base + 'webdesktop-*', faDirectory, SR) = 0 then
+    try
+      repeat
+        // webdesktop-<pid do servidor>-<display>
+        Rest := Copy(SR.Name, Length('webdesktop-') + 1, MaxInt);
+        OwnerPid := StrToIntDef(Copy(Rest, 1, Pos('-', Rest) - 1), 0);
+        N := StrToIntDef(Copy(Rest, Pos('-', Rest) + 1, MaxInt), -1);
+        if (OwnerPid <= 0) or (N < 0) then Continue;
+        if (OwnerPid = fpGetPid) or (fpKill(OwnerPid, 0) = 0) or (fpGetErrno = ESysEPERM) then
+          Continue; // dono ainda vivo
+        Dir := Base + SR.Name + '/';
+        // processos que referenciam o diretorio (Xvfb -auth, dbus --address)
+        // ou que o tem no ambiente (apps: XAUTHORITY/XDG_RUNTIME_DIR)
+        Pids.Clear;
+        if FindFirst('/proc/*', faDirectory, PR) = 0 then
+        try
+          repeat
+            P := StrToIntDef(PR.Name, 0);
+            if P <= 1 then Continue;
+            if (Pos(Dir, ReadProcCmdline(PR.Name)) > 0) or
+               ReadProcEnvHas(PR.Name, Dir) then
+              Pids.Add(Pointer(P));
+          until FindNext(PR) <> 0;
+        finally
+          FindClose(PR);
+        end;
+        for Round := 0 to 1 do begin
+          for i := 0 to Pids.Count - 1 do
+            if Round = 0 then fpKill(PtrInt(Pids[i]), SIGTERM)
+            else if fpKill(PtrInt(Pids[i]), 0) = 0 then fpKill(PtrInt(Pids[i]), SIGKILL);
+          if (Round = 0) and (Pids.Count > 0) then Sleep(500);
+        end;
+        RemoveTree(Dir);
+        Inc(Result);
+        if Assigned(ALog) then
+          ALog.Add(Format('Sessao orfa limpa: display :%d do processo %d (%d processos encerrados)',
+            [N, OwnerPid, Pids.Count]));
+      until FindNext(SR) <> 0;
+    finally
+      FindClose(SR);
+    end;
+  finally
+    Pids.Free;
+  end;
+end;
+
+function TWDVirtualDisplay.AppRuntimeDir: String;
+begin
+  Result := FRuntimeDir + 'run';
+end;
+
+function TWDVirtualDisplay.PrepareHome: Boolean;
+var
+  Outp: String;
+begin
+  Result := True;
+  if FHomeDir = '' then Exit;
+  FHomeDir := ExcludeTrailingPathDelimiter(ExpandFileName(FHomeDir));
+  if DirectoryExists(FHomeDir) then Exit;
+  if not ForceDirectories(FHomeDir) then begin
+    FLastError := 'Nao foi possivel criar o HOME ' + FHomeDir;
+    Exit(False);
+  end;
+  fpChmod(FHomeDir, &700);
+  if DirectoryExists('/etc/skel') then
+    RunCommand('/bin/cp', ['-a', '/etc/skel/.', FHomeDir + '/'], Outp, [poStderrToOutPut]);
+end;
+
+procedure TWDVirtualDisplay.StartBus;
+var
+  Env: TStringList;
+  Sock: String;
+  i: Integer;
+begin
+  // bus de sessao privado; sem ele, o libdbus faria autolaunch por display
+  // (tambem isolado), mas com um daemon que nao seria encerrado no Stop
+  Sock := AppRuntimeDir + '/bus';
+  Env := BuildEnvironment;
+  try
+    FBus := TProcess.Create(nil);
+    FBus.Executable := '/bin/sh';
+    FBus.Parameters.Add('-c');
+    FBus.Parameters.Add(Format(
+      'exec dbus-daemon --session --nofork --nopidfile --address="unix:path=%s" >/dev/null 2>&1',
+      [Sock]));
+    FBus.Environment := Env;
+    FBus.Options := [];
+    FBus.OnForkEvent := @ForkSetSid;
+    try
+      FBus.Execute;
+    except
+      FreeAndNil(FBus);
+      Exit;
+    end;
+  finally
+    Env.Free;
+  end;
+  for i := 1 to 60 do begin
+    if FileExists(Sock) then begin
+      FBusAddress := 'unix:path=' + Sock;
+      Exit;
+    end;
+    if not FBus.Running then Break;
+    Sleep(50);
+  end;
+  // dbus-daemon ausente/falhou: segue sem bus proprio
+  KillProcessGroup(FBus);
+  FreeAndNil(FBus);
+end;
+
+function TWDVirtualDisplay.BuildEnvironment: TStringList;
+var
+  i, k: Integer;
+  S, N: String;
+begin
+  Result := TStringList.Create;
+  for i := 1 to GetEnvironmentVariableCount do begin
+    S := GetEnvironmentString(i);
+    if not FIsolate then begin
+      Result.Add(S);
+      Continue;
+    end;
+    N := Copy(S, 1, Pos('=', S) - 1);
+    if Copy(N, 1, 3) = 'LC_' then begin
+      Result.Add(S);
+      Continue;
+    end;
+    for k := 0 to High(ENV_KEEP) do
+      if N = ENV_KEEP[k] then begin
+        Result.Add(S);
+        Break;
+      end;
+  end;
+  if not FIsolate then begin
+    i := Result.IndexOfName('WAYLAND_DISPLAY');
+    if i >= 0 then Result.Delete(i);
+  end;
+  Result.Values['DISPLAY'] := DisplayName;
+  Result.Values['XAUTHORITY'] := FAuthFile;
+  Result.Values['XDG_SESSION_TYPE'] := 'x11';
+  Result.Values['GDK_BACKEND'] := 'x11';
+  Result.Values['QT_QPA_PLATFORM'] := 'xcb';
+  if FIsolate then begin
+    Result.Values['XDG_RUNTIME_DIR'] := AppRuntimeDir;
+    if FBusAddress <> '' then
+      Result.Values['DBUS_SESSION_BUS_ADDRESS'] := FBusAddress;
+  end;
+  if FHomeDir <> '' then
+    Result.Values['HOME'] := FHomeDir;
+  for i := 0 to FExtraEnv.Count - 1 do
+    Result.Values[FExtraEnv.Names[i]] := FExtraEnv.ValueFromIndex[i];
 end;
 
 procedure TWDVirtualDisplay.Stop;
@@ -305,16 +566,29 @@ begin
     LeaveCriticalSection(FAppsLock);
   end;
 
+  if Assigned(FBus) then begin
+    KillProcessGroup(FBus);
+    FreeAndNil(FBus);
+  end;
+  FBusAddress := '';
+
   if Assigned(FXServer) then begin
     KillProcessGroup(FXServer);
     FreeAndNil(FXServer);
   end;
 
-  if (FAuthFile <> '') and FileExists(FAuthFile) then
-    DeleteFile(FAuthFile);
-  if FRuntimeDir <> '' then begin
-    DeleteFile(FRuntimeDir + 'xserver.log');
-    RemoveDir(FRuntimeDir);
+  // runtime contem Xauthority, log do X e o XDG_RUNTIME_DIR dos apps
+  if FOwnRuntimeDir then begin
+    RemoveTree(FRuntimeDir);
+    FRuntimeDir := '';
+    FOwnRuntimeDir := False;
+  end else begin
+    if FAuthFile <> '' then DeleteFile(FAuthFile);
+    if FRuntimeDir <> '' then begin
+      DeleteFile(FRuntimeDir + 'xserver.log');
+      if FIsolate then RemoveTree(AppRuntimeDir);
+      RemoveDir(FRuntimeDir);
+    end;
   end;
   ReleaseDisplayNumber;
 end;
@@ -351,18 +625,8 @@ var
 begin
   Result := nil;
   if not Running or (Trim(ACommandLine) = '') then Exit;
-  Env := TStringList.Create;
+  Env := BuildEnvironment;
   try
-    for i := 1 to GetEnvironmentVariableCount do
-      Env.Add(GetEnvironmentString(i));
-    Env.Values['DISPLAY'] := DisplayName;
-    Env.Values['XAUTHORITY'] := FAuthFile;
-    // nao vaza a sessao Wayland/X do host para dentro do desktop virtual
-    i := Env.IndexOfName('WAYLAND_DISPLAY');
-    if i >= 0 then Env.Delete(i);
-    Env.Values['XDG_SESSION_TYPE'] := 'x11';
-    Env.Values['GDK_BACKEND'] := 'x11';
-    Env.Values['QT_QPA_PLATFORM'] := 'xcb';
     if Assigned(AExtraEnv) then
       for i := 0 to AExtraEnv.Count - 1 do
         Env.Values[AExtraEnv.Names[i]] := AExtraEnv.ValueFromIndex[i];
@@ -372,6 +636,7 @@ begin
     Result.Parameters.Add('-c');
     Result.Parameters.Add(ACommandLine);
     Result.Environment := Env;
+    if FHomeDir <> '' then Result.CurrentDirectory := FHomeDir;
     Result.Options := [];
     Result.OnForkEvent := @ForkSetSid;
     try

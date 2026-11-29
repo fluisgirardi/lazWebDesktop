@@ -2,8 +2,10 @@ program webdesktopconsole;
 
 { Exemplo de uso do TWebDesktopServer sem LCL (servico/daemon).
   Uso: webdesktopconsole [comando] [segundos]
-  Variaveis: WD_USER, WD_PASS (padrao admin/admin), WD_NOAUTH=1, WD_W, WD_H,
-             WD_HTTP, WD_WSPORT (portas) }
+  Variaveis: WD_USERS  lista "usuario:senha[:admin],..."
+                       (padrao "admin:admin:admin,ana:ana,bruno:bruno")
+             WD_HOMES  diretorio base dos HOMEs por usuario ('' = HOME real)
+             WD_NOAUTH=1, WD_W, WD_H, WD_HTTP, WD_WSPORT (portas) }
 
 {$mode objfpc}{$H+}
 
@@ -34,18 +36,23 @@ var
   Users: TWDUserListAuthenticator;
   H: THandlers;
   Secs: Integer;
-  User, Pass: String;
+  UserList: String;
+  Parts: TStringArray;
+  i: Integer;
   T0: QWord;
 begin
   fpSignal(SIGINT, @OnSignal);
   fpSignal(SIGTERM, @OnSignal);
   H := THandlers.Create;
   Users := TWDUserListAuthenticator.Create(nil);
-  User := GetEnvironmentVariable('WD_USER');
-  if User = '' then User := 'admin';
-  Pass := GetEnvironmentVariable('WD_PASS');
-  if Pass = '' then Pass := 'admin';
-  Users.AddUser(User, TWDUserListAuthenticator.HashPassword(Pass), True);
+  UserList := GetEnvironmentVariable('WD_USERS');
+  if UserList = '' then UserList := 'admin:admin:admin,ana:ana,bruno:bruno';
+  for i := 0 to High(UserList.Split(',')) do begin
+    Parts := Trim(UserList.Split(',')[i]).Split(':');
+    if (Length(Parts) >= 2) and (Parts[0] <> '') then
+      Users.AddUser(Parts[0], TWDUserListAuthenticator.HashPassword(Parts[1]),
+        (Length(Parts) > 2) and SameText(Parts[2], 'admin'));
+  end;
 
   WD := TWebDesktopServer.Create(nil);
   try
@@ -56,6 +63,7 @@ begin
     WD.HTTPPort := StrToIntDef(GetEnvironmentVariable('WD_HTTP'), 8080);
     WD.WebSocketPort := StrToIntDef(GetEnvironmentVariable('WD_WSPORT'), 9080);
     WD.RequireAuthentication := GetEnvironmentVariable('WD_NOAUTH') <> '1';
+    WD.UserHomeBase := GetEnvironmentVariable('WD_HOMES');
     if ParamCount >= 1 then
       WD.SessionCommand := ParamStr(1)
     else

@@ -91,6 +91,8 @@ type
     FMaxFPS, FCompressionLevel: Integer;
     FSessionCommand, FXServerCommand, FXServerArgs: String;
     FDisplayBase: Integer;
+    FIsolateSessions: Boolean;
+    FUserHomeBase: String;
     FSessionPolicy: TWDSessionPolicy;
     FMaxSessions, FDisconnectTimeout: Integer;
     FCloseSessionOnAppExit: Boolean;
@@ -119,6 +121,7 @@ type
     procedure SetActive(AValue: Boolean);
     procedure SetAuthenticator(AValue: TWDCustomAuthenticator);
     procedure Activate;
+    procedure CleanupStaleSessions;
     procedure Deactivate;
     procedure WSConnected(Sender: TObject);
     procedure WSDisconnected(Sender: TObject);
@@ -167,6 +170,12 @@ type
     property XServerCommand: String read FXServerCommand write FXServerCommand;
     property XServerArgs: String read FXServerArgs write FXServerArgs;
     property DisplayBase: Integer read FDisplayBase write FDisplayBase default 100;
+    { Cada sessao recebe ambiente limpo, XDG_RUNTIME_DIR e D-Bus proprios:
+      apps de uma sessao nao "vazam" para o desktop de outra. }
+    property IsolateSessions: Boolean read FIsolateSessions write FIsolateSessions default True;
+    { Se definido, o HOME dos apps de cada usuario e <UserHomeBase>/<usuario>
+      (criado a partir de /etc/skel). Vazio = HOME do processo servidor. }
+    property UserHomeBase: String read FUserHomeBase write FUserHomeBase;
     property SessionPolicy: TWDSessionPolicy read FSessionPolicy write FSessionPolicy default spPerUser;
     { 0 = ilimitado }
     property MaxSessions: Integer read FMaxSessions write FMaxSessions default 0;
@@ -193,7 +202,7 @@ type
 implementation
 
 uses
-  wd_utils;
+  wd_utils, wd_xdisplay;
 
 {$I wd_clientfiles.inc}
 
@@ -355,6 +364,7 @@ begin
   FXServerCommand := 'Xvfb';
   FXServerArgs := '-nolisten tcp -noreset';
   FDisplayBase := 100;
+  FIsolateSessions := True;
   FSessionPolicy := spPerUser;
   FDisconnectTimeout := 300;
   FCloseSessionOnAppExit := True;
@@ -446,12 +456,27 @@ begin
   end;
 end;
 
+procedure TWebDesktopServer.CleanupStaleSessions;
+var
+  L: TStringList;
+  i: Integer;
+begin
+  L := TStringList.Create;
+  try
+    TWDVirtualDisplay.CleanupStale(L);
+    for i := 0 to L.Count - 1 do MgrLog(L[i]);
+  finally
+    L.Free;
+  end;
+end;
+
 procedure TWebDesktopServer.Activate;
 begin
   if FHTTPPort = FWebSocketPort then
     raise EWebDesktopError.Create('HTTPPort e WebSocketPort devem ser diferentes');
   CheckPortFree(FHTTPPort, True, 'HTTP');
   CheckPortFree(FWebSocketPort, False, 'WebSocket');
+  CleanupStaleSessions;
 
   FTransport := TWDSyTransport.Create;
   FTokens := TWDTokenStore.Create;
@@ -465,6 +490,8 @@ begin
     XServerCommand := FXServerCommand;
     XServerArgs := FXServerArgs;
     DisplayBase := FDisplayBase;
+    IsolateSessions := FIsolateSessions;
+    UserHomeBase := FUserHomeBase;
     MaxFPS := FMaxFPS;
     CompressionLevel := FCompressionLevel;
     Policy := FSessionPolicy;

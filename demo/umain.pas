@@ -18,11 +18,13 @@ type
     EdCommand: TEdit;
     EdHeight: TSpinEdit;
     EdHttpPort: TSpinEdit;
-    EdPass: TEdit;
-    EdUser: TEdit;
     EdWidth: TSpinEdit;
     EdWsPort: TSpinEdit;
+    ChkHome: TCheckBox;
     LblCmd: TLabel;
+    LblUsers: TLabel;
+    LblUsersHelp: TLabel;
+    MemoUsers: TMemo;
     LblPort: TLabel;
     LblRes: TLabel;
     LvSessions: TListView;
@@ -80,6 +82,9 @@ begin
 end;
 
 procedure TFormMain.BtnStartClick(Sender: TObject);
+var
+  i: Integer;
+  Parts: TStringArray;
 begin
   if FServer.Active then begin
     Screen.Cursor := crHourGlass;
@@ -93,9 +98,18 @@ begin
     Exit;
   end;
 
+  // usuario:senha[:admin]; admin pode usar /api/sessions
   FUsers.Users.Clear;
-  // primeiro usuario e administrador (pode usar /api/sessions)
-  FUsers.AddUser(EdUser.Text, TWDUserListAuthenticator.HashPassword(EdPass.Text), True);
+  for i := 0 to MemoUsers.Lines.Count - 1 do begin
+    Parts := Trim(MemoUsers.Lines[i]).Split(':');
+    if (Length(Parts) < 2) or (Parts[0] = '') then Continue;
+    FUsers.AddUser(Parts[0], TWDUserListAuthenticator.HashPassword(Parts[1]),
+      (Length(Parts) > 2) and SameText(Parts[2], 'admin'));
+  end;
+  if ChkAuth.Checked and (FUsers.Users.Count = 0) then begin
+    ShowMessage('Cadastre ao menos um usuario (usuario:senha).');
+    Exit;
+  end;
 
   FServer.Width := EdWidth.Value;
   FServer.Height := EdHeight.Value;
@@ -103,7 +117,11 @@ begin
   FServer.WebSocketPort := EdWsPort.Value;
   FServer.SessionCommand := EdCommand.Text;
   FServer.RequireAuthentication := ChkAuth.Checked;
-  FServer.SessionPolicy := spPerUser;
+  FServer.SessionPolicy := spPerUser;  // um desktop por usuario
+  if ChkHome.Checked then
+    FServer.UserHomeBase := GetUserDir + '.local/share/webdesktop/homes'
+  else
+    FServer.UserHomeBase := '';
   FServer.Active := True;
   BtnStart.Caption := 'Desativar';
   ServerLog(Self, Format('Abra http://localhost:%d/', [FServer.HTTPPort]));

@@ -47,6 +47,33 @@ Ative/desative sempre na thread principal.
 Após editar `client/`, rode `tools/gen_client_inc.sh` (ou defina `ClientDir`
 para servir os arquivos do disco durante o desenvolvimento).
 
+## Vários usuários e isolamento entre sessões
+
+Com `SessionPolicy = spPerUser` cada usuário recebe o próprio Xvfb (reconectar
+retoma o mesmo desktop). Para testar, cadastre vários usuários (no demo LCL,
+um por linha `usuario:senha[:admin]`; no console, `WD_USERS="ana:1,bruno:2"`)
+e entre com cada um em uma aba/janela anônima diferente — o token fica no
+`sessionStorage`, que é por aba.
+
+O que cada sessão tem de próprio:
+
+| Recurso | Como |
+|---|---|
+| Tela, teclado, mouse, clipboard X | Xvfb próprio, cookie MIT-MAGIC próprio |
+| Ambiente | `IsolateSessions` (padrão `True`): só `PATH`, `LANG`, `LC_*`, `USER`, `SHELL`… do servidor; nada de `SSH_AUTH_SOCK`, `DBUS_*`, `SESSION_MANAGER`, `WAYLAND_DISPLAY` |
+| `XDG_RUNTIME_DIR` | `<runtime da sessão>/run` (0700), apagado ao encerrar |
+| D-Bus de sessão | `dbus-daemon` próprio: apps "instância única" (navegador, Dolphin, Nautilus…) não abrem janela no desktop de outro usuário |
+| `HOME` | `UserHomeBase/<usuario>` (criado de `/etc/skel`) ou `TWDUserItem.HomeDir`; vazio = HOME real do processo |
+| Variáveis extras | `WEBDESKTOP_USER`, `WEBDESKTOP_SESSION` |
+
+Limite: todos os processos ainda rodam com o **mesmo usuário do SO** — um
+usuário que abra um terminal consegue ler os arquivos do outro. Isolamento de
+permissões exige rodar a sessão como outro usuário do SO (`SystemUser`, TODO).
+
+Se o processo servidor morrer sem desativar (kill -9, crash, "parar" no
+depurador), o próximo `Activate` encerra os Xvfb/dbus/apps órfãos e apaga os
+diretórios de runtime deles.
+
 ## Gerenciamento de usuários/sessões (pontos de extensão)
 
 - **Autenticação**: herde `TWDCustomAuthenticator.DoAuthenticate` (PAM, LDAP,

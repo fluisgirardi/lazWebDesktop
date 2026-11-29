@@ -25,6 +25,7 @@ type
     IsAdmin: Boolean;
     Width, Height: Integer;
     SessionCommand: String;
+    HomeDir: String;      // HOME dos apps da sessao ('' = UserHomeBase/<usuario>)
     SystemUser: String;   // reservado: executar a sessao como outro usuario do SO
   end;
 
@@ -43,7 +44,7 @@ type
 
   TWDUserItem = class(TCollectionItem)
   private
-    FUserName, FPassword, FSessionCommand, FSystemUser: String;
+    FUserName, FPassword, FSessionCommand, FHomeDir, FSystemUser: String;
     FEnabled, FIsAdmin: Boolean;
     FWidth, FHeight: Integer;
   protected
@@ -60,6 +61,7 @@ type
     property Width: Integer read FWidth write FWidth default 0;
     property Height: Integer read FHeight write FHeight default 0;
     property SessionCommand: String read FSessionCommand write FSessionCommand;
+    property HomeDir: String read FHomeDir write FHomeDir;
     property SystemUser: String read FSystemUser write FSystemUser;
   end;
 
@@ -161,6 +163,7 @@ begin
     FWidth := S.FWidth;
     FHeight := S.FHeight;
     FSessionCommand := S.FSessionCommand;
+    FHomeDir := S.FHomeDir;
     FSystemUser := S.FSystemUser;
   end else
     inherited Assign(Source);
@@ -242,6 +245,7 @@ begin
       AInfo.Width := U.Width;
       AInfo.Height := U.Height;
       AInfo.SessionCommand := U.SessionCommand;
+      AInfo.HomeDir := U.HomeDir;
       AInfo.SystemUser := U.SystemUser;
     end;
   finally
