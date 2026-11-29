@@ -1,7 +1,7 @@
 unit wd_xdisplay;
 
-{ Manages a virtual X server (Xvfb by default) and the session processes
-  running inside it.
+{ Xvfb backend (TWDXvfbHost, see wd_backend): manages a virtual X server
+  (Xvfb by default) and the session processes running inside it.
 
   - Picks a free display number starting at DisplayBase.
   - Generates its own MIT-MAGIC-COOKIE-1 and an Xauthority file per session
@@ -23,15 +23,25 @@ unit wd_xdisplay;
 interface
 
 uses
-  Classes, SysUtils, BaseUnix, Unix, Process, xlib;
+  Classes, SysUtils, BaseUnix, Unix, Process, xlib, wd_backend;
 
 type
 
-  { TWDVirtualDisplay }
+  { TWDUnixProcess - a TProcess run in its own process group }
 
-  TWDVirtualDisplay = class
+  TWDUnixProcess = class(TWDSessionProcess)
+  public
+    Proc: TProcess;
+    destructor Destroy; override;
+    function Running: Boolean; override;
+    function ExitCode: Integer; override;
+  end;
+
+  { TWDXvfbHost }
+
+  TWDXvfbHost = class(TWDDesktopHost)
   private
-    FWidth, FHeight, FDepth: Integer;
+    FDepth: Integer;
     FDisplayBase, FDisplayNumber: Integer;
     FXServerCommand, FXServerArgs: String;
     FRuntimeDir: String;
@@ -39,17 +49,12 @@ type
     FAuthFile: String;
     FCookie: array[0..15] of Byte;
     FXServer: TProcess;
-    FApps: TList;  // TProcess
+    FApps: TList;  // TWDUnixProcess
     FAppsLock: TRTLCriticalSection;
-    FLastError: String;
-    FIsolate: Boolean;
-    FHomeDir: String;
-    FExtraEnv: TStringList;
     FBus: TProcess;
     FBusAddress: String;
     FCtlDpy: PDisplay;       // control connection (RandR); created modes live as long as it does
     FCtlLock: TRTLCriticalSection;
-    FMaxWidth, FMaxHeight: Integer;
     procedure ForkSetSid(Sender: TObject);
     function PickDisplayNumber: Integer;
     procedure ReleaseDisplayNumber;
@@ -62,31 +67,29 @@ type
     function PrepareHome: Boolean;
     procedure StartBus;
   public
-    constructor Create;
+    constructor Create; override;
     destructor Destroy; override;
-    function Start: Boolean;
-    procedure Stop;
-    function Running: Boolean;
-    function DisplayName: String;
+    procedure ApplyOptions(const AOptions: TWDHostOptions); override;
+    function Start: Boolean; override;
+    procedure Stop; override;
+    function Running: Boolean; override;
+    function DisplayName: String; override;
     { Opens an authenticated Xlib connection to the virtual display. Thread-safe. }
     function OpenConnection: PDisplay;
     { Closes a connection opened by OpenConnection. }
     class procedure CloseConnection(ADpy: PDisplay);
     { Runs a command (via /bin/sh -c) inside the virtual display. }
     function LaunchApp(const ACommandLine: String;
-      AExtraEnv: TStrings = nil): TProcess;
+      AExtraEnv: TStrings = nil): TWDSessionProcess; override;
     { True if at least one launched process is still running. }
-    function AnyAppRunning: Boolean;
-    { Changes the resolution (RandR) up to MaxWidth x MaxHeight. Thread-safe. }
-    function Resize(AWidth, AHeight: Integer): Boolean;
+    function AnyAppRunning: Boolean; override;
+    { Changes the resolution (RandR) up to MaxWidth x MaxHeight (= the Xvfb
+      framebuffer size). Thread-safe. }
+    function Resize(AWidth, AHeight: Integer): Boolean; override;
     { Current framebuffer size. }
-    procedure CurrentSize(out AWidth, AHeight: Integer);
-    { Xvfb framebuffer size (= limit for Resize). 0 = Width/Height. }
-    property MaxWidth: Integer read FMaxWidth write FMaxWidth;
-    property MaxHeight: Integer read FMaxHeight write FMaxHeight;
+    procedure CurrentSize(out AWidth, AHeight: Integer); override;
+    function CreateFrameSource(ALog: TWDLogProc): TWDFrameSource; override;
 
-    property Width: Integer read FWidth write FWidth;
-    property Height: Integer read FHeight write FHeight;
     property Depth: Integer read FDepth write FDepth;
     property DisplayBase: Integer read FDisplayBase write FDisplayBase;
     property DisplayNumber: Integer read FDisplayNumber;
@@ -94,19 +97,17 @@ type
     property XServerArgs: String read FXServerArgs write FXServerArgs;
     property RuntimeDir: String read FRuntimeDir write FRuntimeDir;
     property AuthFile: String read FAuthFile;
-    property LastError: String read FLastError;
     { Base directory holding the sessions' runtime dirs. }
     class function RuntimeBase: String;
     { Cleans up leftovers of servers that died without Stop (kill -9, crash,
       "stop" in the debugger): Xvfb, dbus-daemon and apps whose runtime dir
       belongs to a PID that no longer exists. Returns how many were cleaned. }
-    class function CleanupStale(ALog: TStrings = nil): Integer;
-    property IsolateEnvironment: Boolean read FIsolate write FIsolate;
-    property HomeDir: String read FHomeDir write FHomeDir;
-    { Extra variables (NAME=value) for all apps of this session. }
-    property ExtraEnv: TStringList read FExtraEnv;
+    class function CleanupStale(ALog: TStrings = nil): Integer; override;
     property BusAddress: String read FBusAddress;
   end;
+
+  { Old name, kept for compatibility. }
+  TWDVirtualDisplay = TWDXvfbHost;
 
 { X errors on WebDesktop connections.
   The default Xlib handler terminates the process on any error (and GDK's,
@@ -119,7 +120,7 @@ function WDTakeLastXError(ADpy: PDisplay): Integer;
 implementation
 
 uses
-  wd_utils, wd_xrandr;
+  wd_utils, wd_xrandr, wd_capture_x11;
 
 var
   GPrevErrorHandler: TXErrorHandler;
@@ -201,7 +202,7 @@ begin
   end;
 end;
 
-class procedure TWDVirtualDisplay.CloseConnection(ADpy: PDisplay);
+class procedure TWDXvfbHost.CloseConnection(ADpy: PDisplay);
 begin
   if ADpy = nil then Exit;
   XSync(ADpy, 0);
@@ -223,13 +224,29 @@ var
   GXAuthLock: TRTLCriticalSection;
   GReservedDisplays: TList; // numbers reserved in this process (as Pointer)
 
-{ TWDVirtualDisplay }
+{ TWDXvfbHost }
 
-constructor TWDVirtualDisplay.Create;
+{ TWDUnixProcess }
+
+destructor TWDUnixProcess.Destroy;
+begin
+  Proc.Free;
+  inherited Destroy;
+end;
+
+function TWDUnixProcess.Running: Boolean;
+begin
+  Result := Proc.Running;
+end;
+
+function TWDUnixProcess.ExitCode: Integer;
+begin
+  Result := Proc.ExitStatus;
+end;
+
+constructor TWDXvfbHost.Create;
 begin
   inherited Create;
-  FWidth := 1280;
-  FHeight := 720;
   FDepth := 24;
   FDisplayBase := 100;
   FDisplayNumber := -1;
@@ -238,28 +255,38 @@ begin
   FRuntimeDir := '';
   FApps := TList.Create;
   InitCriticalSection(FAppsLock);
-  FIsolate := True;
-  FExtraEnv := TStringList.Create;
   InitCriticalSection(FCtlLock);
 end;
 
-destructor TWDVirtualDisplay.Destroy;
+destructor TWDXvfbHost.Destroy;
 begin
   Stop;
   FApps.Free;
-  FExtraEnv.Free;
   DoneCriticalSection(FCtlLock);
   DoneCriticalSection(FAppsLock);
   inherited Destroy;
 end;
 
-procedure TWDVirtualDisplay.ForkSetSid(Sender: TObject);
+procedure TWDXvfbHost.ApplyOptions(const AOptions: TWDHostOptions);
+begin
+  if AOptions.Depth > 0 then FDepth := AOptions.Depth;
+  if AOptions.DisplayBase > 0 then FDisplayBase := AOptions.DisplayBase;
+  if AOptions.XServerCommand <> '' then FXServerCommand := AOptions.XServerCommand;
+  FXServerArgs := AOptions.XServerArgs;
+end;
+
+function TWDXvfbHost.CreateFrameSource(ALog: TWDLogProc): TWDFrameSource;
+begin
+  Result := TWDX11FrameSource.Create(Self, ALog);
+end;
+
+procedure TWDXvfbHost.ForkSetSid(Sender: TObject);
 begin
   // runs in the child process between fork and exec: syscalls only.
   fpSetSid;
 end;
 
-function TWDVirtualDisplay.PickDisplayNumber: Integer;
+function TWDXvfbHost.PickDisplayNumber: Integer;
 var
   N: Integer;
 begin
@@ -278,7 +305,7 @@ begin
   end;
 end;
 
-procedure TWDVirtualDisplay.ReleaseDisplayNumber;
+procedure TWDXvfbHost.ReleaseDisplayNumber;
 begin
   if FDisplayNumber < 0 then Exit;
   EnterCriticalSection(GXAuthLock);
@@ -290,7 +317,7 @@ begin
   FDisplayNumber := -1;
 end;
 
-procedure TWDVirtualDisplay.GenerateCookie;
+procedure TWDXvfbHost.GenerateCookie;
 var
   F: THandle;
   i: Integer;
@@ -304,7 +331,7 @@ begin
   if F <> THandle(-1) then FileClose(F);
 end;
 
-procedure TWDVirtualDisplay.WriteAuthFile;
+procedure TWDXvfbHost.WriteAuthFile;
 var
   S: TFileStream;
 
@@ -336,7 +363,7 @@ begin
   fpChmod(FAuthFile, &600);
 end;
 
-function TWDVirtualDisplay.WaitReady(TimeoutMs: Integer): Boolean;
+function TWDXvfbHost.WaitReady(TimeoutMs: Integer): Boolean;
 var
   Dpy: PDisplay;
   Elapsed: Integer;
@@ -362,7 +389,7 @@ begin
   FLastError := 'Timeout aguardando o servidor X virtual';
 end;
 
-procedure TWDVirtualDisplay.KillProcessGroup(P: TProcess);
+procedure TWDXvfbHost.KillProcessGroup(P: TProcess);
 var
   i: Integer;
 begin
@@ -377,7 +404,7 @@ begin
   P.WaitOnExit;
 end;
 
-function TWDVirtualDisplay.Start: Boolean;
+function TWDXvfbHost.Start: Boolean;
 var
   Base: String;
 begin
@@ -465,7 +492,7 @@ begin
   Result := True;
 end;
 
-class function TWDVirtualDisplay.RuntimeBase: String;
+class function TWDXvfbHost.RuntimeBase: String;
 begin
   Result := GetEnvironmentVariable('XDG_RUNTIME_DIR');
   if Result = '' then Result := GetTempDir(False);
@@ -491,24 +518,29 @@ end;
 
 function ReadProcEnvHas(const APid, ANeedle: String): Boolean;
 var
-  S: TFileStream;
+  F: THandle;
   Data: String;
+  N: Integer;
 begin
   Result := False;
+  // FileOpen instead of TFileStream: environ is 0400 and only readable for
+  // our own processes, so kernel threads (PID 2...) and other users' processes
+  // fail here. Returning -1 avoids an EFOpenError that stops the debugger on
+  // every such PID.
+  F := FileOpen('/proc/' + APid + '/environ', fmOpenRead);
+  if F = THandle(-1) then Exit;
   try
-    S := TFileStream.Create('/proc/' + APid + '/environ', fmOpenRead);
-    try
-      SetLength(Data, 65536);
-      SetLength(Data, S.Read(Data[1], Length(Data)));
-    finally
-      S.Free;
-    end;
-    Result := Pos(ANeedle, Data) > 0;
-  except
+    SetLength(Data, 65536);
+    N := FileRead(F, Data[1], Length(Data));
+    if N <= 0 then Exit;
+    SetLength(Data, N);
+  finally
+    FileClose(F);
   end;
+  Result := Pos(ANeedle, Data) > 0;
 end;
 
-class function TWDVirtualDisplay.CleanupStale(ALog: TStrings): Integer;
+class function TWDXvfbHost.CleanupStale(ALog: TStrings): Integer;
 var
   Base, Dir, Rest: String;
   SR, PR: TSearchRec;
@@ -567,12 +599,12 @@ begin
   end;
 end;
 
-function TWDVirtualDisplay.AppRuntimeDir: String;
+function TWDXvfbHost.AppRuntimeDir: String;
 begin
   Result := FRuntimeDir + 'run';
 end;
 
-function TWDVirtualDisplay.PrepareHome: Boolean;
+function TWDXvfbHost.PrepareHome: Boolean;
 var
   Outp: String;
 begin
@@ -589,7 +621,7 @@ begin
     RunCommand('/bin/cp', ['-a', '/etc/skel/.', FHomeDir + '/'], Outp, [poStderrToOutPut]);
 end;
 
-procedure TWDVirtualDisplay.StartBus;
+procedure TWDXvfbHost.StartBus;
 var
   Env: TStringList;
   Sock: String;
@@ -631,7 +663,7 @@ begin
   FreeAndNil(FBus);
 end;
 
-function TWDVirtualDisplay.BuildEnvironment: TStringList;
+function TWDXvfbHost.BuildEnvironment: TStringList;
 var
   i, k: Integer;
   S, N: String;
@@ -674,15 +706,15 @@ begin
     Result.Values[FExtraEnv.Names[i]] := FExtraEnv.ValueFromIndex[i];
 end;
 
-procedure TWDVirtualDisplay.Stop;
+procedure TWDXvfbHost.Stop;
 var
   i: Integer;
 begin
   EnterCriticalSection(FAppsLock);
   try
     for i := FApps.Count - 1 downto 0 do begin
-      KillProcessGroup(TProcess(FApps[i]));
-      TProcess(FApps[i]).Free;
+      KillProcessGroup(TWDUnixProcess(FApps[i]).Proc);
+      TWDUnixProcess(FApps[i]).Free;
     end;
     FApps.Clear;
   finally
@@ -726,17 +758,17 @@ begin
   ReleaseDisplayNumber;
 end;
 
-function TWDVirtualDisplay.Running: Boolean;
+function TWDXvfbHost.Running: Boolean;
 begin
   Result := Assigned(FXServer) and FXServer.Running;
 end;
 
-function TWDVirtualDisplay.DisplayName: String;
+function TWDXvfbHost.DisplayName: String;
 begin
   Result := ':' + IntToStr(FDisplayNumber);
 end;
 
-function TWDVirtualDisplay.OpenConnection: PDisplay;
+function TWDXvfbHost.OpenConnection: PDisplay;
 begin
   // XSetAuthorization is global in Xlib: serialize
   EnterCriticalSection(GXAuthLock);
@@ -751,11 +783,13 @@ begin
   end;
 end;
 
-function TWDVirtualDisplay.LaunchApp(const ACommandLine: String;
-  AExtraEnv: TStrings): TProcess;
+function TWDXvfbHost.LaunchApp(const ACommandLine: String;
+  AExtraEnv: TStrings): TWDSessionProcess;
 var
   i: Integer;
   Env: TStringList;
+  P: TProcess;
+  UP: TWDUnixProcess;
 begin
   Result := nil;
   if not Running or (Trim(ACommandLine) = '') then Exit;
@@ -765,26 +799,29 @@ begin
       for i := 0 to AExtraEnv.Count - 1 do
         Env.Values[AExtraEnv.Names[i]] := AExtraEnv.ValueFromIndex[i];
 
-    Result := TProcess.Create(nil);
-    Result.Executable := '/bin/sh';
-    Result.Parameters.Add('-c');
-    Result.Parameters.Add(ACommandLine);
-    Result.Environment := Env;
-    if FHomeDir <> '' then Result.CurrentDirectory := FHomeDir;
-    Result.Options := [];
-    Result.OnForkEvent := @ForkSetSid;
+    P := TProcess.Create(nil);
+    P.Executable := '/bin/sh';
+    P.Parameters.Add('-c');
+    P.Parameters.Add(ACommandLine);
+    P.Environment := Env;
+    if FHomeDir <> '' then P.CurrentDirectory := FHomeDir;
+    P.Options := [];
+    P.OnForkEvent := @ForkSetSid;
     try
-      Result.Execute;
+      P.Execute;
     except
       on E: Exception do begin
         FLastError := 'Falha ao executar "' + ACommandLine + '": ' + E.Message;
-        FreeAndNil(Result);
+        P.Free;
         Exit;
       end;
     end;
+    UP := TWDUnixProcess.Create;
+    UP.Proc := P;
+    Result := UP;
     EnterCriticalSection(FAppsLock);
     try
-      FApps.Add(Result);
+      FApps.Add(UP);
     finally
       LeaveCriticalSection(FAppsLock);
     end;
@@ -793,7 +830,7 @@ begin
   end;
 end;
 
-function TWDVirtualDisplay.Resize(AWidth, AHeight: Integer): Boolean;
+function TWDXvfbHost.Resize(AWidth, AHeight: Integer): Boolean;
 var
   Err: String;
 begin
@@ -815,7 +852,7 @@ begin
   end;
 end;
 
-procedure TWDVirtualDisplay.CurrentSize(out AWidth, AHeight: Integer);
+procedure TWDXvfbHost.CurrentSize(out AWidth, AHeight: Integer);
 begin
   EnterCriticalSection(FCtlLock);
   try
@@ -826,7 +863,7 @@ begin
   end;
 end;
 
-function TWDVirtualDisplay.AnyAppRunning: Boolean;
+function TWDXvfbHost.AnyAppRunning: Boolean;
 var
   i: Integer;
 begin
@@ -834,7 +871,7 @@ begin
   EnterCriticalSection(FAppsLock);
   try
     for i := 0 to FApps.Count - 1 do
-      if TProcess(FApps[i]).Running then Exit(True);
+      if TWDUnixProcess(FApps[i]).Running then Exit(True);
   finally
     LeaveCriticalSection(FAppsLock);
   end;

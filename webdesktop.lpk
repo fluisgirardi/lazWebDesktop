@@ -25,7 +25,7 @@
         <CustomOptions Value="-dWEBDESKTOP"/>
       </Other>
     </CompilerOptions>
-    <Description Value="Desktop X11 virtual (Xvfb) transmitido para o navegador via HTTP/WebSocket, com login e gerenciamento de sessoes. Requer Xvfb, libXtst, libXfixes e libzstd."/>
+    <Description Value="Desktops virtuais por usuario (Xvfb no Linux) transmitidos para o navegador via HTTP/WebSocket, com login e gerenciamento de sessoes. Linux: requer Xvfb, libXtst, libXfixes, libXrandr e libzstd."/>
     <License Value="Modified LGPL"/>
     <Version Major="0" Minor="1"/>
     <Files>
@@ -52,6 +52,7 @@
       </Item>
       <Item>
         <Filename Value="src/wd_xdisplay.pas"/>
+        <AddToUsesPkgSection Value="False"/>
         <UnitName Value="wd_xdisplay"/>
       </Item>
       <Item>
@@ -68,6 +69,7 @@
       </Item>
       <Item>
         <Filename Value="src/wd_xtest.pas"/>
+        <AddToUsesPkgSection Value="False"/>
         <UnitName Value="wd_xtest"/>
       </Item>
       <Item>
@@ -76,11 +78,21 @@
       </Item>
       <Item>
         <Filename Value="src/wd_xrandr.pas"/>
+        <AddToUsesPkgSection Value="False"/>
         <UnitName Value="wd_xrandr"/>
       </Item>
       <Item>
         <Filename Value="src/wd_password.pas"/>
         <UnitName Value="wd_password"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_backend.pas"/>
+        <UnitName Value="wd_backend"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_capture_x11.pas"/>
+        <AddToUsesPkgSection Value="False"/>
+        <UnitName Value="wd_capture_x11"/>
       </Item>
       <Item>
         <Filename Value="src/wd_clientfiles.inc"/>

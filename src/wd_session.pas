@@ -2,8 +2,8 @@ unit wd_session;
 
 { WebDesktop sessions and session manager.
 
-  Each session = 1 virtual display (Xvfb) + session processes + 1 capture/
-  input thread + N WebSocket clients watching.
+  Each session = 1 desktop host (wd_backend: an Xvfb on Linux) + session
+  processes + 1 capture/input thread + N WebSocket clients watching.
 
   Concurrency rules:
   - FLock (manager) protects the session list and the connection table.
@@ -18,7 +18,7 @@ unit wd_session;
 interface
 
 uses
-  Classes, SysUtils, wd_auth, wd_xdisplay, wd_capture, wd_protocol;
+  Classes, SysUtils, wd_auth, wd_backend, wd_capture, wd_protocol;
 
 type
   TWDSessionState = (ssStarting, ssRunning, ssFailed, ssClosed);
@@ -80,7 +80,7 @@ type
     FWidth, FHeight: Integer;
     FFixedSize: Boolean;   // resolution does not follow the client
     FCommand: String;
-    FDisplay: TWDVirtualDisplay;
+    FDisplay: TWDDesktopHost;
     FCapture: TWDCaptureThread;
     FStarter: TThread;
     FClients: TList;     // attached to the capture
@@ -89,7 +89,7 @@ type
     FFailReason: String;
     FClosing: Boolean;   // protected by the manager's FLock
     FLogoutOnClose: Boolean; // decided by Housekeep
-    FMainApp: TObject;   // TProcess of SessionCommand (owned by FDisplay)
+    FMainApp: TWDSessionProcess; // SessionCommand (owned by FDisplay)
     FTokens: TStringList; // tokens that attached clients (revoked on logout)
     procedure RunStart;  // runs on the FStarter thread
     procedure SendHello(Client: TObject);
@@ -118,7 +118,7 @@ type
     property Id: String read FId;
     property Auth: TWDAuthInfo read FAuth;
     property State: TWDSessionState read FState;
-    property Display: TWDVirtualDisplay read FDisplay;
+    property Display: TWDDesktopHost read FDisplay;
   end;
 
   TWDConnection = class
@@ -149,8 +149,9 @@ type
     // configuration (copied into each new session)
     Width, Height, Depth: Integer;
     SessionCommand: String;
-    XServerCommand, XServerArgs: String;
-    DisplayBase: Integer;
+    Backend: TWDBackendKind;           // bkAuto = the platform's default
+    XServerCommand, XServerArgs: String; // Xvfb backend
+    DisplayBase: Integer;                // Xvfb backend
     IsolateSessions: Boolean;          // own environment/runtime/D-Bus
     UserHomeBase: String;              // '' = the process's real HOME
     MaxFPS, CompressionLevel: Integer;
@@ -187,7 +188,7 @@ type
 implementation
 
 uses
-  Process, wd_utils;
+  wd_utils;
 
 type
   TWDStarterThread = class(TThread)
@@ -215,6 +216,8 @@ end;
 
 constructor TWDSession.Create(AManager: TWDSessionManager; const AAuth: TWDAuthInfo;
   AReqWidth: Integer; AReqHeight: Integer);
+var
+  Opts: TWDHostOptions;
 begin
   inherited Create;
   FManager := AManager;
@@ -243,13 +246,16 @@ begin
   FCommand := AAuth.SessionCommand;
   if FCommand = '' then FCommand := AManager.SessionCommand;
 
-  FDisplay := TWDVirtualDisplay.Create;
+  // AcquireSessionLocked checked that the backend exists on this platform
+  FDisplay := WDDesktopHostClass(AManager.Backend).Create;
   FDisplay.Width := FWidth;
   FDisplay.Height := FHeight;
-  FDisplay.Depth := AManager.Depth;
-  FDisplay.DisplayBase := AManager.DisplayBase;
-  FDisplay.XServerCommand := AManager.XServerCommand;
-  FDisplay.XServerArgs := AManager.XServerArgs;
+  Opts := Default(TWDHostOptions);
+  Opts.Depth := AManager.Depth;
+  Opts.DisplayBase := AManager.DisplayBase;
+  Opts.XServerCommand := AManager.XServerCommand;
+  Opts.XServerArgs := AManager.XServerArgs;
+  FDisplay.ApplyOptions(Opts);
   if not FFixedSize and (AManager.ResolutionMode = rmClientDynamic) then begin
     // framebuffer at the maximum size so it can grow later
     FDisplay.MaxWidth := AManager.MaxWidth;
@@ -433,8 +439,8 @@ end;
 function TWDSession.MainAppExited(out AExitCode: Integer): Boolean;
 begin
   AExitCode := 0;
-  Result := (FMainApp <> nil) and not TProcess(FMainApp).Running;
-  if Result then AExitCode := TProcess(FMainApp).ExitStatus;
+  Result := (FMainApp <> nil) and not FMainApp.Running;
+  if Result then AExitCode := FMainApp.ExitCode;
 end;
 
 procedure TWDSession.Shutdown(const AReason: String; ALogout: Boolean);
@@ -474,7 +480,7 @@ begin
     LeaveCriticalSection(FLock);
   end;
   FreeAndNil(FCapture);
-  // 3) tear down processes and the virtual X (FDisplay frees FMainApp)
+  // 3) tear down processes and the screen (FDisplay frees FMainApp)
   FMainApp := nil;
   if Assigned(FDisplay) then
     FDisplay.Stop;
@@ -601,6 +607,11 @@ begin
 
   if (MaxSessions > 0) and (FSessions.Count >= MaxSessions) then begin
     Err := 'Limite de sessoes atingido';
+    Exit;
+  end;
+  if WDDesktopHostClass(Backend) = nil then begin
+    Err := 'Backend "' + WDBackendName(WDResolveBackend(Backend)) +
+      '" nao disponivel nesta plataforma';
     Exit;
   end;
   Result := TWDSession.Create(Self, AInfo, AReqW, AReqH);

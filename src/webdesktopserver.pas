@@ -1,7 +1,8 @@
 unit WebDesktopServer;
 
-{ TWebDesktopServer - creates virtual X11 desktops (Xvfb) and streams them to
-  the browser over HTTP + WebSocket, with login and session management.
+{ TWebDesktopServer - creates per-user virtual desktops (Xvfb on Linux, see
+  wd_backend) and streams them to the browser over HTTP + WebSocket, with
+  login and session management.
 
   Minimal usage:
     WD := TWebDesktopServer.Create(Self);
@@ -10,7 +11,7 @@ unit WebDesktopServer;
     WD.RequireAuthentication := False;
     WD.Active := True;      // open http://host:8080/
 
-  Runtime requirements: Xvfb, libXtst, libXfixes, libXrandr, libzstd.
+  Runtime requirements (Linux): Xvfb, libXtst, libXfixes, libXrandr, libzstd.
 
   Threads: syWebSocket delivers messages/connections via TThread.Queue, i.e.
   on the main thread. In LCL applications this is automatic; in console/
@@ -23,7 +24,7 @@ interface
 
 uses
   Classes, SysUtils, fphttpserver, HTTPDefs, syWebSocketServer, syconnectedclient,
-  sywebsocketcommon, syncobjs, blcksock, wd_auth, wd_session, wd_protocol;
+  sywebsocketcommon, syncobjs, blcksock, wd_auth, wd_backend, wd_session, wd_protocol;
 
 type
   EWebDesktopError = class(Exception);
@@ -91,6 +92,7 @@ type
     FMaxFPS, FCompressionLevel: Integer;
     FSessionCommand, FXServerCommand, FXServerArgs: String;
     FDisplayBase: Integer;
+    FBackend: TWDBackendKind;
     FIsolateSessions: Boolean;
     FResolutionMode: TWDResolutionMode;
     FMaxWidth, FMaxHeight: Integer;
@@ -177,6 +179,10 @@ type
     property CompressionLevel: Integer read FCompressionLevel write FCompressionLevel default 1;
     { Command (sh -c) run when each desktop starts: LCL app, WM, DE... }
     property SessionCommand: String read FSessionCommand write FSessionCommand;
+    { Platform layer that creates the desktops. bkAuto = Xvfb on Linux. }
+    property Backend: TWDBackendKind read FBackend write FBackend default bkAuto;
+    { Xvfb backend only (ignored by the others; published on every platform
+      so forms load everywhere). }
     property XServerCommand: String read FXServerCommand write FXServerCommand;
     property XServerArgs: String read FXServerArgs write FXServerArgs;
     property DisplayBase: Integer read FDisplayBase write FDisplayBase default 100;
@@ -215,7 +221,7 @@ type
 implementation
 
 uses
-  wd_utils, wd_xdisplay;
+  wd_utils;
 
 {$I wd_clientfiles.inc}
 
@@ -482,7 +488,7 @@ var
 begin
   L := TStringList.Create;
   try
-    TWDVirtualDisplay.CleanupStale(L);
+    WDDesktopHostClass(FBackend).CleanupStale(L);
     for i := 0 to L.Count - 1 do MgrLog(L[i]);
   finally
     L.Free;
@@ -491,6 +497,9 @@ end;
 
 procedure TWebDesktopServer.Activate;
 begin
+  if WDDesktopHostClass(FBackend) = nil then
+    raise EWebDesktopError.CreateFmt('Backend "%s" nao disponivel nesta plataforma',
+      [WDBackendName(WDResolveBackend(FBackend))]);
   if FHTTPPort = FWebSocketPort then
     raise EWebDesktopError.Create('HTTPPort e WebSocketPort devem ser diferentes');
   CheckPortFree(FHTTPPort, True, 'HTTP');
@@ -509,6 +518,7 @@ begin
     XServerCommand := FXServerCommand;
     XServerArgs := FXServerArgs;
     DisplayBase := FDisplayBase;
+    Backend := FBackend;
     IsolateSessions := FIsolateSessions;
     ResolutionMode := FResolutionMode;
     MaxWidth := EnsureRangeInt(FMaxWidth, WD_MIN_WIDTH, 16384);
