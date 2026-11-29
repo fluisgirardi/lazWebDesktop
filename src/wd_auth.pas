@@ -5,7 +5,9 @@ unit wd_auth;
   - TWDCustomAuthenticator: base class. To integrate with PAM, LDAP, a
     database etc., inherit from it and implement DoAuthenticate.
   - TWDUserListAuthenticator: user list editable in the Object Inspector.
-    Password in plain text or 'sha256:<hex>' (sha256 of the password).
+    Passwords are stored as slow salted hashes (PBKDF2-HMAC-SHA256, see
+    wd_password); generate them with HashPassword. Plain text is still
+    accepted but deprecated.
   - TWDTokenStore: access tokens issued at login (used by the WebSocket).
 
   IMPORTANT: Authenticate is called on the HTTP thread, not the main thread. }
@@ -58,7 +60,8 @@ type
   published
     property UserName: String read FUserName write FUserName;
     property UserId: String read FUserId write FUserId;
-    { Plain text or 'sha256:<lowercase hex>' }
+    { 'pbkdf2_sha256$...' from TWDUserListAuthenticator.HashPassword.
+      Deprecated but accepted: plain text. }
     property Password: String read FPassword write FPassword;
     property Enabled: Boolean read FEnabled write FEnabled default True;
     property IsAdmin: Boolean read FIsAdmin write FIsAdmin default False;
@@ -82,10 +85,19 @@ type
 
   { TWDUserListAuthenticator }
 
+  { Called on the HTTP thread after a successful login whose stored password
+    was plain text or used fewer iterations than the current
+    default. ANewHash already replaced it in memory; persist it if you
+    load users from a file/database. }
+  TWDPasswordUpgradeEvent = procedure(Sender: TObject; const AUserName,
+    ANewHash: String) of object;
+
   TWDUserListAuthenticator = class(TWDCustomAuthenticator)
   private
     FUsers: TWDUserCollection;
     FLock: TRTLCriticalSection;
+    FAutoUpgrade: Boolean;
+    FOnPasswordUpgrade: TWDPasswordUpgradeEvent;
     procedure SetUsers(AValue: TWDUserCollection);
   protected
     function DoAuthenticate(const AUser, APassword: String;
@@ -93,13 +105,18 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
-    { Use these methods to change the list while the server is active (thread-safe). }
+    { Use these methods to change the list while the server is active (thread-safe).
+      APassword is the STORED value: pass HashPassword(plain). }
     procedure AddUser(const AUserName, APassword: String; AIsAdmin: Boolean = False;
       const AUserId: String = '');
     procedure RemoveUser(const AUserName: String);
+    { Slow salted hash (PBKDF2-HMAC-SHA256, ~300 ms). Thread-safe. }
     class function HashPassword(const APassword: String): String;
   published
     property Users: TWDUserCollection read FUsers write SetUsers;
+    { Replace legacy/weaker stored passwords with a new hash on login. }
+    property AutoUpgradePasswords: Boolean read FAutoUpgrade write FAutoUpgrade default True;
+    property OnPasswordUpgrade: TWDPasswordUpgradeEvent read FOnPasswordUpgrade write FOnPasswordUpgrade;
   end;
 
   { TWDTokenStore - thread-safe }
@@ -123,7 +140,7 @@ type
 implementation
 
 uses
-  fpsha256, wd_utils;
+  wd_utils, wd_password;
 
 type
   TWDTokenEntry = class
@@ -203,6 +220,7 @@ begin
   inherited Create(AOwner);
   FUsers := TWDUserCollection.Create(Self, TWDUserItem);
   InitCriticalSection(FLock);
+  FAutoUpgrade := True;
 end;
 
 destructor TWDUserListAuthenticator.Destroy;
@@ -223,41 +241,57 @@ begin
 end;
 
 class function TWDUserListAuthenticator.HashPassword(const APassword: String): String;
-var
-  Hex: AnsiString;
 begin
-  TSHA256.DigestHexa(TEncoding.UTF8.GetBytes(UnicodeString(APassword)), Hex);
-  Result := 'sha256:' + LowerCase(Hex);
+  Result := WDHashPassword(APassword);
 end;
 
 function TWDUserListAuthenticator.DoAuthenticate(const AUser, APassword: String;
   var AInfo: TWDAuthInfo): Boolean;
 var
   U: TWDUserItem;
-  Stored: String;
+  Stored, NewHash: String;
+  Found, NeedsRehash: Boolean;
 begin
   Result := False;
+  // copy what we need under the lock; the slow hash runs outside it so
+  // concurrent logins don't queue behind each other
   EnterCriticalSection(FLock);
   try
     U := FUsers.Find(AUser);
-    if (U = nil) or not U.Enabled then Exit;
-    Stored := U.Password;
-    if Copy(Stored, 1, 7) = 'sha256:' then
-      Result := SecureEquals(LowerCase(Stored), HashPassword(APassword))
-    else
-      Result := SecureEquals(Stored, APassword);
-    if Result then begin
-      AInfo.UserId := U.UserId;
-      AInfo.IsAdmin := U.IsAdmin;
-      AInfo.Width := U.Width;
-      AInfo.Height := U.Height;
-      AInfo.SessionCommand := U.SessionCommand;
-      AInfo.HomeDir := U.HomeDir;
-      AInfo.SystemUser := U.SystemUser;
-    end;
+    Found := (U <> nil) and U.Enabled;
+    if Found then Stored := U.Password;
   finally
     LeaveCriticalSection(FLock);
   end;
+  if not Found then begin
+    WDDummyVerify(APassword); // same timing as a real user: no enumeration
+    Exit;
+  end;
+  if not WDVerifyPassword(APassword, Stored, NeedsRehash) then Exit;
+
+  NewHash := '';
+  if NeedsRehash and FAutoUpgrade then
+    NewHash := WDHashPassword(APassword);
+
+  EnterCriticalSection(FLock);
+  try
+    U := FUsers.Find(AUser);
+    // removed, disabled or password changed while we were hashing
+    if (U = nil) or not U.Enabled or (U.Password <> Stored) then Exit;
+    if NewHash <> '' then U.Password := NewHash;
+    AInfo.UserId := U.UserId;
+    AInfo.IsAdmin := U.IsAdmin;
+    AInfo.Width := U.Width;
+    AInfo.Height := U.Height;
+    AInfo.SessionCommand := U.SessionCommand;
+    AInfo.HomeDir := U.HomeDir;
+    AInfo.SystemUser := U.SystemUser;
+    Result := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+  if (NewHash <> '') and Assigned(FOnPasswordUpgrade) then
+    FOnPasswordUpgrade(Self, AUser, NewHash);
 end;
 
 procedure TWDUserListAuthenticator.AddUser(const AUserName, APassword: String;

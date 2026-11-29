@@ -2,6 +2,8 @@ program webdesktopconsole;
 
 { Example of TWebDesktopServer without LCL (service/daemon).
   Usage: webdesktopconsole [command] [seconds]
+         webdesktopconsole --hash     reads a password from stdin and prints
+                                      its hash (for TWDUserItem.Password)
   Variables: WD_USERS  list "user:password[:uid][:admin],..."
                        (default "admin:admin:1000:admin,ana:ana:1001,bruno:bruno:1002")
              WD_HOMES  base directory for per-user HOMEs ('' = real HOME)
@@ -44,6 +46,11 @@ var
   Admin: Boolean;
   T0: QWord;
 begin
+  if ParamStr(1) = '--hash' then begin
+    ReadLn(UserList);
+    WriteLn(TWDUserListAuthenticator.HashPassword(UserList));
+    Exit;
+  end;
   fpSignal(SIGINT, @OnSignal);
   fpSignal(SIGTERM, @OnSignal);
   H := THandlers.Create;

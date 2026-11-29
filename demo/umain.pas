@@ -101,6 +101,9 @@ begin
     Exit;
   end;
 
+  // ~300 ms per user: HashPassword is a deliberately slow hash
+  Screen.Cursor := crHourGlass;
+  try
   // user:password[:uid][:admin]; admin may use /api/sessions;
   // without a uid, number them from 1001 (exported as WEBDESKTOP_UID)
   FUsers.Users.Clear;
@@ -118,6 +121,9 @@ begin
       Inc(NextUid);
     end;
     FUsers.AddUser(Parts[0], TWDUserListAuthenticator.HashPassword(Parts[1]), Admin, Uid);
+  end;
+  finally
+    Screen.Cursor := crDefault;
   end;
   if ChkAuth.Checked and (FUsers.Users.Count = 0) then begin
     ShowMessage('Cadastre ao menos um usuario (usuario:senha).');

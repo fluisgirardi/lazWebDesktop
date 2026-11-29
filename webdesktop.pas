@@ -9,7 +9,7 @@ interface
 
 uses
   WebDesktopServer, wd_register, wd_auth, wd_session, wd_capture, wd_xdisplay, 
-  wd_protocol, wd_simd, wd_zstd, wd_xtest, wd_utils, wd_xrandr, 
+  wd_protocol, wd_simd, wd_zstd, wd_xtest, wd_utils, wd_xrandr, wd_password, 
   LazarusPackageIntf;
 
 implementation

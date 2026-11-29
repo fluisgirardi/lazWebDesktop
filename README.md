@@ -19,6 +19,7 @@ the X server, not the toolkit.
 | `src/webdesktopserver.pas` | `TWebDesktopServer`: HTTP, WebSocket, login, housekeeping, events |
 | `src/wd_session.pas` | sessions and `TWDSessionManager` (policies, idle handling, connections) |
 | `src/wd_auth.pas` | `TWDCustomAuthenticator`, `TWDUserListAuthenticator`, tokens |
+| `src/wd_password.pas` | slow password hashing (PBKDF2-HMAC-SHA256, Django format) |
 | `src/wd_xdisplay.pas` | Xvfb + its own MIT-MAGIC-COOKIE + session processes |
 | `src/wd_capture.pas` | XShm capture, XOR, changed band, zstd, cursor (XFixes), input (XTEST) |
 | `src/wd_xrandr.pas` | minimal RandR 1.2 bindings and display resizing |
@@ -27,6 +28,7 @@ the X server, not the toolkit.
 | `client/` | web client; embedded via `tools/gen_client_inc.sh` → `src/wd_clientfiles.inc` |
 | `demo/` | `webdesktopdemo` (LCL) and `webdesktopconsole` (service/console) |
 | `tests/test_simd.pas` | checks the SIMD routines against the scalar reference |
+| `tests/test_password.pas` | PBKDF2 test vectors, hash format, legacy formats, rehash |
 
 ## Usage
 
@@ -110,7 +112,8 @@ and deletes their runtime directories.
 ## User/session management (extension points)
 
 - **Authentication**: override `TWDCustomAuthenticator.DoAuthenticate` (PAM,
-  LDAP, database…) or use `OnAuthenticate`. `TWDAuthInfo` carries per-user
+  LDAP, database…) or use `OnAuthenticate`. For passwords kept in your own
+  store, use `WDHashPassword`/`WDVerifyPassword` from `wd_password`. `TWDAuthInfo` carries per-user
   settings (resolution, command, admin, user id, home).
 - **SSO/external login**: `IssueToken(Info)` issues a token without a password.
 - **Admin**: `GET /api/sessions` and `POST /api/sessions/close` (token of an
@@ -122,8 +125,21 @@ and deletes their runtime directories.
 
 ## Security
 
-`sha256:` passwords (unsalted — for production prefer your own authenticator),
-per-IP login attempt limit, random tokens with expiry, Xvfb with
+**Passwords** are stored as slow salted hashes: PBKDF2-HMAC-SHA256 with
+600,000 iterations (OWASP recommendation, ~300 ms per check), in the Django
+format `pbkdf2_sha256$<iterations>$<salt>$<hash>` — hashes can be shared with
+Django/Python. Generate them with `TWDUserListAuthenticator.HashPassword` or
+`echo 'password' | demo/webdesktopconsole --hash`. Details:
+
+- the hash runs outside any lock and at most 4 at a time
+  (`WDPasswordMaxConcurrent`), so a burst of logins can't take all the CPU;
+- an unknown user costs the same time as a wrong password (no user-name
+  enumeration by timing);
+- plain-text passwords are still accepted but deprecated: with `AutoUpgradePasswords` (default) they are replaced by a new
+  hash on the next login, and `OnPasswordUpgrade` lets you persist it. The
+  same happens when you raise `WDPasswordIterations`.
+
+Also: per-IP login attempt limit, random tokens with expiry, Xvfb with
 `-nolisten tcp` and its own cookie. **There is no TLS**: on a network, publish
 it behind an HTTPS/WSS reverse proxy and set `WebSocketURL`
 (e.g. `wss://host/wd-ws`).
