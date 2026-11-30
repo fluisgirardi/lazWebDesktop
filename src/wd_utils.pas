@@ -5,17 +5,17 @@ unit wd_utils;
 interface
 
 uses
-  SysUtils, BaseUnix;
+  SysUtils{$IFDEF UNIX}, BaseUnix{$ENDIF}{$IFDEF WINDOWS}, Windows{$ENDIF};
 
 function EnsureRangeInt(V, AMin, AMax: Integer): Integer; inline;
 function Min255(V: Integer): Byte; inline;
 procedure FreeMemAndNil(var P: PByte);
-{ Random bytes from /dev/urandom as hex (2*ByteCount characters). }
+{ Random bytes from the OS CSPRNG (/dev/urandom, BCryptGenRandom) as hex (2*ByteCount characters). }
 function RandomHex(ByteCount: Integer): String;
 { Constant-time string comparison (avoids timing attacks on passwords/tokens). }
 function SecureEquals(const A, B: String): Boolean;
-{ Removes a directory and all of its contents. Symlinks are deleted, never
-  followed (a session app cannot trick it into deleting files outside it). }
+{ Removes a directory and all of its contents. Symlinks (and, on Windows,
+  junctions and other reparse points) are deleted, never followed (a session app cannot trick it into deleting files outside it). }
 procedure RemoveTree(const ADir: String);
 { Turns a user name into a safe, unique file name
   ([A-Za-z0-9._@-]; if anything was replaced, a hash suffix is appended). }
@@ -25,6 +25,14 @@ implementation
 
 uses
   fpsha256;
+
+{$IFDEF WINDOWS}
+const
+  BCRYPT_USE_SYSTEM_PREFERRED_RNG = $00000002;
+
+function BCryptGenRandom(hAlgorithm: Pointer; pbBuffer: PByte; cbBuffer: ULONG;
+  dwFlags: ULONG): LONG; stdcall; external 'bcrypt.dll';
+{$ENDIF}
 
 function EnsureRangeInt(V, AMin, AMax: Integer): Integer;
 begin
@@ -51,10 +59,17 @@ var
   i: Integer;
 begin
   SetLength(Buf, ByteCount);
+  if ByteCount <= 0 then Exit('');
+  {$IFDEF WINDOWS}
+  F := 0;
+  if BCryptGenRandom(nil, @Buf[0], ByteCount, BCRYPT_USE_SYSTEM_PREFERRED_RNG) <> 0 then
+    raise Exception.Create('BCryptGenRandom falhou');
+  {$ELSE}
   F := FileOpen('/dev/urandom', fmOpenRead);
   if (F = THandle(-1)) or (FileRead(F, Buf[0], ByteCount) <> ByteCount) then
     raise Exception.Create('Nao foi possivel ler /dev/urandom');
   FileClose(F);
+  {$ENDIF}
   Result := '';
   for i := 0 to ByteCount - 1 do
     Result := Result + IntToHex(Buf[i], 2);
@@ -73,6 +88,57 @@ begin
   Result := D = 0;
 end;
 
+{$IFDEF WINDOWS}
+procedure RemoveTree(const ADir: String);
+var
+  Dir, Child: UnicodeString;
+  Attr: DWORD;
+  FD: TWin32FindDataW;
+  H: THandle;
+begin
+  Dir := UnicodeString(ExcludeTrailingPathDelimiter(ADir));
+  if (Dir = '') or (Length(Dir) <= 3) then Exit;  // never "", "C:" or "C:\"
+  Attr := GetFileAttributesW(PWideChar(Dir));
+  if Attr = INVALID_FILE_ATTRIBUTES then Exit;
+  if Attr and FILE_ATTRIBUTE_READONLY <> 0 then
+    SetFileAttributesW(PWideChar(Dir), Attr and not FILE_ATTRIBUTE_READONLY);
+  // a reparse point (junction, symlink, mount point) is removed itself,
+  // never entered: a session app can't make us delete files outside the tree
+  if (Attr and FILE_ATTRIBUTE_DIRECTORY = 0) then begin
+    DeleteFileW(PWideChar(Dir));
+    Exit;
+  end;
+  if Attr and FILE_ATTRIBUTE_REPARSE_POINT <> 0 then begin
+    RemoveDirectoryW(PWideChar(Dir));
+    Exit;
+  end;
+  H := FindFirstFileW(PWideChar(Dir + '\*'), @FD);
+  if H <> INVALID_HANDLE_VALUE then
+  try
+    repeat
+      Child := FD.cFileName;
+      if (Child = '.') or (Child = '..') then Continue;
+      Child := Dir + '\' + Child;
+      if FD.dwFileAttributes and FILE_ATTRIBUTE_READONLY <> 0 then
+        SetFileAttributesW(PWideChar(Child),
+          FD.dwFileAttributes and not FILE_ATTRIBUTE_READONLY);
+      if FD.dwFileAttributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0 then begin
+        if FD.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
+          RemoveDirectoryW(PWideChar(Child))
+        else
+          DeleteFileW(PWideChar(Child));
+      end
+      else if FD.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
+        RemoveTree(String(Child))
+      else
+        DeleteFileW(PWideChar(Child));
+    until not FindNextFileW(H, @FD);
+  finally
+    Windows.FindClose(H);
+  end;
+  RemoveDirectoryW(PWideChar(Dir));
+end;
+{$ELSE}
 procedure RemoveTree(const ADir: String);
 var
   Dir: String;
@@ -100,6 +166,8 @@ begin
   end;
   fpRmdir(Dir);
 end;
+
+{$ENDIF}
 
 function SafeFileName(const AName: String): String;
 var

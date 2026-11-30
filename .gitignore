@@ -5,3 +5,8 @@ demo/webdesktopconsole
 demo/*.lps
 demo/*.res
 backup/
+demo/*.exe
+*.dll
+tests/winapp/*.exe
+tests/winapp/*.res
+tests/winapp/*.lps

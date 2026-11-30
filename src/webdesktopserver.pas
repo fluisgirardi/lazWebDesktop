@@ -179,7 +179,9 @@ type
     property CompressionLevel: Integer read FCompressionLevel write FCompressionLevel default 1;
     { Command (sh -c) run when each desktop starts: LCL app, WM, DE... }
     property SessionCommand: String read FSessionCommand write FSessionCommand;
-    { Platform layer that creates the desktops. bkAuto = Xvfb on Linux. }
+    { Platform layer that creates the desktops. bkAuto = Xvfb on Linux.
+      If it doesn't exist on this platform (Windows backends: TODO), the
+      server still activates (HTTP, login) but refuses to create sessions. }
     property Backend: TWDBackendKind read FBackend write FBackend default bkAuto;
     { Xvfb backend only (ignored by the others; published on every platform
       so forms load everywhere). }
@@ -467,6 +469,12 @@ var
 begin
   // syWebSocket binds without SO_REUSEADDR and doesn't report failure (stays
   // "active" without listening). Check first to give a clear error.
+  {$IFDEF WINDOWS}
+  // On Windows SO_REUSEADDR lets a bind succeed on a port another socket is
+  // listening on, so the check would always pass: test without it. (A port
+  // in TIME_WAIT can normally be bound again on Windows anyway.)
+  AReuse := False;
+  {$ENDIF}
   S := TTCPBlockSocket.Create;
   try
     S.CreateSocket;
@@ -474,8 +482,8 @@ begin
     S.Bind('0.0.0.0', IntToStr(APort));
     if S.LastError <> 0 then
       raise EWebDesktopError.CreateFmt('Porta %d (%s) indisponivel: %s%s',
-        [APort, AWhat, S.LastErrorDesc, BoolToStr(AReuse, '',
-         ' (se acabou de ser usada, aguarde ~60s pelo TIME_WAIT)')]);
+        [APort, AWhat, S.LastErrorDesc, {$IFDEF UNIX}BoolToStr(AReuse, '',
+         ' (se acabou de ser usada, aguarde ~60s pelo TIME_WAIT)'){$ELSE}''{$ENDIF}]);
   finally
     S.Free;
   end;
@@ -486,6 +494,7 @@ var
   L: TStringList;
   i: Integer;
 begin
+  if WDDesktopHostClass(FBackend) = nil then Exit;
   L := TStringList.Create;
   try
     WDDesktopHostClass(FBackend).CleanupStale(L);
@@ -497,9 +506,6 @@ end;
 
 procedure TWebDesktopServer.Activate;
 begin
-  if WDDesktopHostClass(FBackend) = nil then
-    raise EWebDesktopError.CreateFmt('Backend "%s" nao disponivel nesta plataforma',
-      [WDBackendName(WDResolveBackend(FBackend))]);
   if FHTTPPort = FWebSocketPort then
     raise EWebDesktopError.Create('HTTPPort e WebSocketPort devem ser diferentes');
   CheckPortFree(FHTTPPort, True, 'HTTP');
@@ -547,6 +553,10 @@ begin
   FActive := True;
   MgrLog(Format('WebDesktop ativo: http://0.0.0.0:%d/ (websocket %d)',
     [FHTTPPort, FWebSocketPort]));
+  if WDDesktopHostClass(FBackend) = nil then
+    MgrLog(Format('AVISO: backend "%s" nao disponivel nesta plataforma: ' +
+      'login funciona, mas nenhuma sessao pode ser criada',
+      [WDBackendName(WDResolveBackend(FBackend))]));
 end;
 
 procedure TWebDesktopServer.Deactivate;

@@ -12,7 +12,11 @@ uses
   SysUtils, ctypes;
 
 const
+  {$IFDEF WINDOWS}
+  LIBZSTD = 'libzstd.dll';  // official win64 build: ship it next to the exe
+  {$ELSE}
   LIBZSTD = 'zstd';
+  {$ENDIF}
 
 type
   PZSTD_CCtx = Pointer;

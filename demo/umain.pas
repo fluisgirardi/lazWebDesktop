@@ -68,6 +68,16 @@ const
 
 { TFormMain }
 
+function UserHomesBase: String;
+begin
+  {$IFDEF WINDOWS}
+  Result := IncludeTrailingPathDelimiter(GetEnvironmentVariable('LOCALAPPDATA')) +
+    'webdesktop' + PathDelim + 'homes';
+  {$ELSE}
+  Result := GetUserDir + '.local/share/webdesktop/homes';
+  {$ENDIF}
+end;
+
 procedure TFormMain.FormCreate(Sender: TObject);
 begin
   FUsers := TWDUserListAuthenticator.Create(Self);
@@ -75,6 +85,11 @@ begin
   FServer.Authenticator := FUsers;
   FServer.OnLog := @ServerLog;
   FServer.OnSessionEvent := @ServerSessionEvent;
+  // the .lfm holds the Linux defaults
+  {$IFDEF WINDOWS}
+  EdCommand.Text := 'conhost.exe cmd.exe';  // run directly, no shell
+  {$ENDIF}
+  ChkHome.Hint := 'HOME de cada usuario em ' + UserHomesBase + PathDelim + '<usuario>';
 end;
 
 procedure TFormMain.FormDestroy(Sender: TObject);
@@ -140,7 +155,7 @@ begin
   FServer.RequireAuthentication := ChkAuth.Checked;
   FServer.SessionPolicy := spPerUser;  // one desktop per user
   if ChkHome.Checked then
-    FServer.UserHomeBase := GetUserDir + '.local/share/webdesktop/homes'
+    FServer.UserHomeBase := UserHomesBase
   else
     FServer.UserHomeBase := '';
   FServer.Active := True;

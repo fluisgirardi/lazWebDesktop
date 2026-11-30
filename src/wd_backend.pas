@@ -11,8 +11,10 @@ unit wd_backend;
   Backends:
     bkXvfb             - Linux/X11: one Xvfb per session (wd_xdisplay +
                          wd_capture_x11)
-    bkWinConsole       - Windows: the real interactive desktop (TODO)
-    bkWinHiddenDesktop - Windows: one CreateDesktop desktop per session (TODO)
+    bkWinConsole       - Windows: the real interactive desktop, one session
+                         (wd_windesktop + wd_capture_win)
+    bkWinHiddenDesktop - Windows: one CreateDesktop desktop per session
+                         (wd_windesktop + wd_capture_win)
     bkAuto             - the default backend of the platform
   See docs/WINDOWS_PORT.md. }
 
@@ -112,6 +114,11 @@ type
     { Changes the resolution up to MaxWidth x MaxHeight. Thread-safe.
       Default: not supported. }
     function Resize(AWidth, AHeight: Integer): Boolean; virtual;
+    { False if the size is fixed (e.g. the real monitor): the client is told
+      not to send resize requests. }
+    function SupportsResize: Boolean; virtual;
+    { How many sessions of this backend may exist at once (0 = no limit). }
+    class function MaxInstances: Integer; virtual;
     procedure CurrentSize(out AWidth, AHeight: Integer); virtual;
     { Called from the capture thread. }
     function CreateFrameSource(ALog: TWDLogProc): TWDFrameSource; virtual; abstract;
@@ -144,8 +151,14 @@ function WDBackendName(AKind: TWDBackendKind): String;
 
 implementation
 
+{$IFDEF UNIX}
 uses
-  {$IFDEF UNIX}wd_xdisplay{$ENDIF};
+  wd_xdisplay;
+{$ENDIF}
+{$IFDEF WINDOWS}
+uses
+  wd_windesktop;
+{$ENDIF}
 
 const
   BackendNames: array[TWDBackendKind] of String =
@@ -165,13 +178,15 @@ end;
 function WDDesktopHostClass(AKind: TWDBackendKind): TWDDesktopHostClass;
 begin
   Result := nil;
+  {$IFDEF UNIX}
+  if WDResolveBackend(AKind) = bkXvfb then Result := TWDXvfbHost;
+  {$ENDIF}
+  {$IFDEF WINDOWS}
   case WDResolveBackend(AKind) of
-    {$IFDEF UNIX}
-    bkXvfb: Result := TWDXvfbHost;
-    {$ENDIF}
-  else
-    Result := nil;
+    bkWinConsole: Result := TWDWinConsoleHost;
+    bkWinHiddenDesktop: Result := TWDWinHiddenHost;
   end;
+  {$ENDIF}
 end;
 
 function WDBackendName(AKind: TWDBackendKind): String;
@@ -221,6 +236,16 @@ function TWDDesktopHost.Resize(AWidth, AHeight: Integer): Boolean;
 begin
   FLastError := 'Redimensionamento nao suportado';
   Result := False;
+end;
+
+function TWDDesktopHost.SupportsResize: Boolean;
+begin
+  Result := True;
+end;
+
+class function TWDDesktopHost.MaxInstances: Integer;
+begin
+  Result := 0;
 end;
 
 procedure TWDDesktopHost.CurrentSize(out AWidth, AHeight: Integer);

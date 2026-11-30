@@ -305,12 +305,17 @@ begin
     FFailReason := 'Falha ao iniciar o display virtual: ' + FDisplay.LastError;
     FManager.Log(FFailReason);
   end
-  else if FCommand <> '' then begin
+  else if not FDisplay.SupportsResize then
+    // fixed-size screen (real monitor): report its real size
+    FDisplay.CurrentSize(FWidth, FHeight);
+  if (FFailReason = '') and (FCommand <> '') then begin
     FMainApp := FDisplay.LaunchApp(FCommand);
     if FMainApp = nil then begin
       FFailReason := FDisplay.LastError;
       FManager.Log(FFailReason);
-    end;
+    end
+    else if FDisplay.LastError <> '' then
+      FManager.Log('AVISO: ' + FDisplay.LastError);  // started, with a warning
   end;
 
   EnterCriticalSection(FLock);
@@ -351,8 +356,8 @@ procedure TWDSession.SendHello(Client: TObject);
 begin
   FManager.FTransport.SendText(Client, Format(
     '{"t":"hello","session":"%s","user":"%s","uid":"%s","display":"%s","w":%d,"h":%d,"resize":%s}',
-    [FId, JSONEscape(FAuth.UserName), JSONEscape(FAuth.UserId), FDisplay.DisplayName,
-     FWidth, FHeight, BoolToStr(not FFixedSize and
+    [FId, JSONEscape(FAuth.UserName), JSONEscape(FAuth.UserId), JSONEscape(FDisplay.DisplayName),
+     FWidth, FHeight, BoolToStr(not FFixedSize and FDisplay.SupportsResize and
        (FManager.ResolutionMode = rmClientDynamic), 'true', 'false')]));
 end;
 
@@ -421,7 +426,8 @@ procedure TWDSession.ClientResize(AWidth, AHeight: Integer);
 var
   W, H: Integer;
 begin
-  if FFixedSize or (FManager.ResolutionMode <> rmClientDynamic) then Exit;
+  if FFixedSize or (FManager.ResolutionMode <> rmClientDynamic) or
+     not FDisplay.SupportsResize then Exit;
   if (FState <> ssRunning) or (AWidth <= 0) or (AHeight <= 0) then Exit;
   W := EnsureRangeInt(AWidth, WD_MIN_WIDTH, FManager.MaxWidth);
   H := EnsureRangeInt(AHeight, WD_MIN_HEIGHT, FManager.MaxHeight);
@@ -612,6 +618,14 @@ begin
   if WDDesktopHostClass(Backend) = nil then begin
     Err := 'Backend "' + WDBackendName(WDResolveBackend(Backend)) +
       '" nao disponivel nesta plataforma';
+    Exit;
+  end;
+  if (WDDesktopHostClass(Backend).MaxInstances > 0) and
+     (FSessions.Count >= WDDesktopHostClass(Backend).MaxInstances) then begin
+    Err := Format('O backend "%s" permite apenas %d sessao(oes) ' +
+      '(use SessionPolicy = spShared)',
+      [WDBackendName(WDResolveBackend(Backend)),
+       WDDesktopHostClass(Backend).MaxInstances]);
     Exit;
   end;
   Result := TWDSession.Create(Self, AInfo, AReqW, AReqH);

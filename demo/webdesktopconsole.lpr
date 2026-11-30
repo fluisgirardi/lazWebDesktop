@@ -2,18 +2,25 @@ program webdesktopconsole;
 
 { Example of TWebDesktopServer without LCL (service/daemon).
   Usage: webdesktopconsole [command] [seconds]
+         (command default: xfwm4 + konsole on Linux, conhost.exe cmd.exe
+          on Windows)
          webdesktopconsole --hash     reads a password from stdin and prints
                                       its hash (for TWDUserItem.Password)
   Variables: WD_USERS  list "user:password[:uid][:admin],..."
                        (default "admin:admin:1000:admin,ana:ana:1001,bruno:bruno:1002")
              WD_HOMES  base directory for per-user HOMEs ('' = real HOME)
              WD_RESMODE fixed | login | dynamic (default dynamic)
+             WD_BACKEND auto | xvfb | win-console | win-hidden-desktop
+             WD_POLICY  shared | peruser | perconnection (default peruser;
+                        win-console needs shared)
              WD_NOAUTH=1, WD_W, WD_H, WD_HTTP, WD_WSPORT (ports) }
 
 {$mode objfpc}{$H+}
 
 uses
-  cthreads, Classes, SysUtils, BaseUnix, WebDesktopServer, wd_auth, wd_session;
+  {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
+  {$IFDEF WINDOWS}Windows,{$ENDIF}
+  Classes, SysUtils, WebDesktopServer, wd_auth, wd_session, wd_backend;
 
 type
   THandlers = class
@@ -29,10 +36,34 @@ end;
 var
   Stop: Boolean = False;
 
+{$IFDEF UNIX}
 procedure OnSignal(Sig: cint); cdecl;
 begin
   Stop := True;
 end;
+{$ENDIF}
+
+{$IFDEF WINDOWS}
+{ Ctrl+C, Ctrl+Break, closing the console, logoff/shutdown. Runs on a
+  thread created by Windows: only set the flag; the main loop deactivates. }
+function OnConsoleCtrl(CtrlType: DWORD): BOOL; stdcall;
+begin
+  Stop := True;
+  Result := True;
+  // for CTRL_CLOSE_EVENT Windows kills the process when this returns: give
+  // the main loop a moment to shut the sessions down
+  if CtrlType in [CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT] then
+    Sleep(3000);
+end;
+{$ENDIF}
+
+const
+  {$IFDEF WINDOWS}
+  // no shell: the command line is run directly (use "cmd.exe /c ..." for one)
+  DEFAULT_COMMAND = 'conhost.exe cmd.exe';
+  {$ELSE}
+  DEFAULT_COMMAND = 'xfwm4 --compositor=off & exec konsole';
+  {$ENDIF}
 
 var
   WD: TWebDesktopServer;
@@ -51,8 +82,13 @@ begin
     WriteLn(TWDUserListAuthenticator.HashPassword(UserList));
     Exit;
   end;
+  {$IFDEF UNIX}
   fpSignal(SIGINT, @OnSignal);
   fpSignal(SIGTERM, @OnSignal);
+  {$ENDIF}
+  {$IFDEF WINDOWS}
+  SetConsoleCtrlHandler(@OnConsoleCtrl, True);
+  {$ENDIF}
   H := THandlers.Create;
   Users := TWDUserListAuthenticator.Create(nil);
   UserList := GetEnvironmentVariable('WD_USERS');
@@ -82,10 +118,19 @@ begin
       'fixed': WD.ResolutionMode := rmFixed;
       'login': WD.ResolutionMode := rmClientLogin;
     end;
+    case GetEnvironmentVariable('WD_BACKEND') of
+      'xvfb': WD.Backend := bkXvfb;
+      'win-console': WD.Backend := bkWinConsole;
+      'win-hidden-desktop': WD.Backend := bkWinHiddenDesktop;
+    end;
+    case GetEnvironmentVariable('WD_POLICY') of
+      'shared': WD.SessionPolicy := spShared;
+      'perconnection': WD.SessionPolicy := spPerConnection;
+    end;
     if ParamCount >= 1 then
       WD.SessionCommand := ParamStr(1)
     else
-      WD.SessionCommand := 'xfwm4 --compositor=off & exec konsole';
+      WD.SessionCommand := DEFAULT_COMMAND;
     Secs := StrToIntDef(ParamStr(2), 0);
     WD.Active := True;
 

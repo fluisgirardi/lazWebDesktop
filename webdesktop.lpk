@@ -25,7 +25,7 @@
         <CustomOptions Value="-dWEBDESKTOP"/>
       </Other>
     </CompilerOptions>
-    <Description Value="Desktops virtuais por usuario (Xvfb no Linux) transmitidos para o navegador via HTTP/WebSocket, com login e gerenciamento de sessoes. Linux: requer Xvfb, libXtst, libXfixes, libXrandr e libzstd."/>
+    <Description Value="Desktops virtuais por usuario (Xvfb no Linux, desktops ocultos no Windows) transmitidos para o navegador via HTTP/WebSocket, com login e gerenciamento de sessoes. Linux: requer Xvfb, libXtst, libXfixes, libXrandr e libzstd."/>
     <License Value="Modified LGPL"/>
     <Version Major="0" Minor="1"/>
     <Files>
@@ -93,6 +93,21 @@
         <Filename Value="src/wd_capture_x11.pas"/>
         <AddToUsesPkgSection Value="False"/>
         <UnitName Value="wd_capture_x11"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_winapi.pas"/>
+        <AddToUsesPkgSection Value="False"/>
+        <UnitName Value="wd_winapi"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_windesktop.pas"/>
+        <AddToUsesPkgSection Value="False"/>
+        <UnitName Value="wd_windesktop"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_capture_win.pas"/>
+        <AddToUsesPkgSection Value="False"/>
+        <UnitName Value="wd_capture_win"/>
       </Item>
       <Item>
         <Filename Value="src/wd_clientfiles.inc"/>
