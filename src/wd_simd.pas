@@ -2,7 +2,22 @@ unit wd_simd;
 
 {$mode ObjFPC}{$H+}
 {$asmmode intel}
+{$IFNDEF WINDOWS}
 {$linklib c}
+{$ENDIF}
+{$macro on}
+
+{ The x86_64 assembler routines are written for the System V ABI (params in
+  rdi, rsi, rdx; rsi/rdi/xmm6-15 volatile). On Win64 they are declared
+  sysv_abi_default, so FPC passes the params SysV-style and saves the
+  registers Win64 needs around the calls. The scalar MemXor/MemSum variants
+  share the convention because they are dispatched through the same
+  procedural types. }
+{$IF DEFINED(CPUX86_64) AND DEFINED(WINDOWS)}
+  {$define WD_SYSV:=sysv_abi_default;}
+{$ELSE}
+  {$define WD_SYSV:=}
+{$ENDIF}
 
 interface
 
@@ -24,7 +39,7 @@ procedure SwapRB_SetA_AVX2(data: PByte; size: NativeInt; AlphaValue:Byte = 255);
 {$endif}
 
 function memcpy(dst, src: Pointer; n: NativeUInt): Pointer; cdecl;
-  external 'c' name 'memcpy';
+  external {$IFDEF WINDOWS}'msvcrt.dll'{$ELSE}'c'{$ENDIF} name 'memcpy';
 
 implementation
 
@@ -34,8 +49,8 @@ uses
   ;
 
 type
-  TMemXorProc = procedure(var Dst, Src: Pointer; var Count: SizeUInt);
-  TMemSumProc = function (var Src: Pointer; var Count: SizeUInt):QWord;
+  TMemXorProc = procedure(var Dst, Src: Pointer; var Count: SizeUInt); WD_SYSV
+  TMemSumProc = function (var Src: Pointer; var Count: SizeUInt):QWord; WD_SYSV
 
   TOpSet = record
     XorProc:TMemXorProc;
@@ -62,7 +77,7 @@ end;
   advance Dst/Src and leave the remainder (unprocessed bytes) in Count.
   Note: no initialized local variables (they would be static in FPC). }
 
-procedure MemXor_8bits(var Dst, Src: Pointer; var Count: SizeUInt);
+procedure MemXor_8bits(var Dst, Src: Pointer; var Count: SizeUInt); WD_SYSV
 var
   i: SizeUInt;
   d, s: PByte;
@@ -75,7 +90,7 @@ begin
   Dst := d; Src := s; Count := 0;
 end;
 
-procedure MemXor_16bits(var Dst, Src: Pointer; var Count: SizeUInt);
+procedure MemXor_16bits(var Dst, Src: Pointer; var Count: SizeUInt); WD_SYSV
 var
   i: SizeUInt;
   d, s: PWord;
@@ -88,7 +103,7 @@ begin
   Dst := d; Src := s; Count := Count mod 2;
 end;
 
-procedure MemXor_32bits(var Dst, Src: Pointer; var Count: SizeUInt);
+procedure MemXor_32bits(var Dst, Src: Pointer; var Count: SizeUInt); WD_SYSV
 var
   i: SizeUInt;
   d, s: PLongWord;
@@ -101,7 +116,7 @@ begin
   Dst := d; Src := s; Count := Count mod 4;
 end;
 
-procedure MemXor_64bits(var Dst, Src: Pointer; var Count: SizeUInt);
+procedure MemXor_64bits(var Dst, Src: Pointer; var Count: SizeUInt); WD_SYSV
 var
   i: SizeUInt;
   d, s: PQWord;
@@ -115,7 +130,7 @@ begin
 end;
 
 {$IFDEF CPUX86_64}
-procedure MemXor_SSE2(var Dst, Src: Pointer; var Count: SizeUInt);
+procedure MemXor_SSE2(var Dst, Src: Pointer; var Count: SizeUInt); WD_SYSV
 assembler; nostackframe;
 asm
   // Inputs:
@@ -167,7 +182,7 @@ asm
   pop     rbx
 end;
 
-procedure MemXor_AVX2(var Dst, Src: Pointer; var Count: SizeUInt);
+procedure MemXor_AVX2(var Dst, Src: Pointer; var Count: SizeUInt); WD_SYSV
 assembler; nostackframe;
 asm
     // Input:
@@ -304,7 +319,7 @@ end;
 { Every variant returns the sum of the BYTES (same semantics as psadbw);
   the capture only relies on "sum = 0 <=> all bytes = 0". }
 
-function MemSum_8bits(var Src: Pointer; var Count: SizeUInt):QWord;
+function MemSum_8bits(var Src: Pointer; var Count: SizeUInt):QWord; WD_SYSV
 var
   i: SizeUInt;
   p: PByte;
@@ -326,7 +341,7 @@ begin
   Result := (V and $00000000FFFFFFFF) + (V shr 32);
 end;
 
-function MemSum_16bits(var Src: Pointer; var Count: SizeUInt):QWord;
+function MemSum_16bits(var Src: Pointer; var Count: SizeUInt):QWord; WD_SYSV
 var
   i: SizeUInt;
   p: PWord;
@@ -340,7 +355,7 @@ begin
   Src := p; Count := Count mod 2;
 end;
 
-function MemSum_32bits(var Src: Pointer; var Count: SizeUInt):QWord;
+function MemSum_32bits(var Src: Pointer; var Count: SizeUInt):QWord; WD_SYSV
 var
   i: SizeUInt;
   p: PLongWord;
@@ -354,7 +369,7 @@ begin
   Src := p; Count := Count mod 4;
 end;
 
-function MemSum_64bits(var Src: Pointer; var Count: SizeUInt):QWord;
+function MemSum_64bits(var Src: Pointer; var Count: SizeUInt):QWord; WD_SYSV
 var
   i: SizeUInt;
   p: PQWord;
@@ -370,7 +385,7 @@ end;
 
 {$IFDEF CPUX86_64}
 
-function MemSum_SSE2(var Src: Pointer; var Count: SizeUInt): QWord;
+function MemSum_SSE2(var Src: Pointer; var Count: SizeUInt): QWord; WD_SYSV
 assembler; nostackframe;
 asm
   push rbx
@@ -425,7 +440,7 @@ asm
   pop     rbx
 end;
 
-function MemSum_AVX2(var Src: Pointer; var Count: SizeUInt): QWord; 
+function MemSum_AVX2(var Src: Pointer; var Count: SizeUInt): QWord; WD_SYSV
 assembler; nostackframe;
 asm
   // AVX2 unroll x2: 2 * 32 = 64 bytes per loop
@@ -563,7 +578,7 @@ end;
   Uses only genuine SSE2 / AVX2 instructions (no pshufb = SSSE3) and no
   constants in memory (no alignment requirements). }
 
-procedure SwapRB_SetA_SSE2(data: PByte; size: NativeInt; AlphaValue:Byte = 255);
+procedure SwapRB_SetA_SSE2_Asm(data: PByte; size: NativeInt; AlphaValue:Byte); WD_SYSV
 assembler; nostackframe;
 asm
   movzx  r10d, dl
@@ -622,7 +637,7 @@ asm
 @done:
 end;
 
-procedure SwapRB_SetA_AVX2(data: PByte; size: NativeInt; AlphaValue:Byte = 255);
+procedure SwapRB_SetA_AVX2_Asm(data: PByte; size: NativeInt; AlphaValue:Byte); WD_SYSV
 assembler; nostackframe;
 asm
   movzx  r10d, dl
@@ -677,6 +692,16 @@ asm
   dec    rcx
   jnz    @tloop
 @done:
+end;
+
+procedure SwapRB_SetA_SSE2(data: PByte; size: NativeInt; AlphaValue:Byte = 255);
+begin
+  SwapRB_SetA_SSE2_Asm(data, size, AlphaValue);
+end;
+
+procedure SwapRB_SetA_AVX2(data: PByte; size: NativeInt; AlphaValue:Byte = 255);
+begin
+  SwapRB_SetA_AVX2_Asm(data, size, AlphaValue);
 end;
 {$endif}
 

@@ -11,6 +11,11 @@ the X server, not the toolkit.
 
 - Runtime: `Xvfb`, `libXtst`, `libXfixes`, `libXrandr`, `libzstd` (Linux x86_64).
 - Lazarus packages: `syWebSocket`, `laz_synapse`, `FCL`.
+- Windows 10/11 (x86_64): two backends (`Backend` property), see
+  [Windows](#windows) below and [`docs/WINDOWS_PORT.md`](docs/WINDOWS_PORT.md).
+  Needs `libzstd.dll` (64-bit, from the zstd releases) next to the
+  executable or on `PATH`.
+  Internals: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Layout
 
@@ -20,15 +25,21 @@ the X server, not the toolkit.
 | `src/wd_session.pas` | sessions and `TWDSessionManager` (policies, idle handling, connections) |
 | `src/wd_auth.pas` | `TWDCustomAuthenticator`, `TWDUserListAuthenticator`, tokens |
 | `src/wd_password.pas` | slow password hashing (PBKDF2-HMAC-SHA256, Django format) |
-| `src/wd_xdisplay.pas` | Xvfb + its own MIT-MAGIC-COOKIE + session processes |
-| `src/wd_capture.pas` | XShm capture, XOR, changed band, zstd, cursor (XFixes), input (XTEST) |
+| `src/wd_backend.pas` | platform abstraction: desktop host, session processes, frame source; `Backend` factory |
+| `src/wd_xdisplay.pas` | Xvfb backend: Xvfb + its own MIT-MAGIC-COOKIE + session processes |
+| `src/wd_capture.pas` | capture thread (portable): XOR, changed band, zstd, keyframes, cursor/pointer |
+| `src/wd_capture_x11.pas` | X11 frame source: XShm capture, cursor (XFixes), input (XTEST) |
 | `src/wd_xrandr.pas` | minimal RandR 1.2 bindings and display resizing |
+| `src/wd_windesktop.pas` | Windows hosts: hidden desktop / real desktop, processes in a job object, environment |
+| `src/wd_capture_win.pas` | Windows frame sources: window compositor (`PrintWindow`) + posted input; screen `BitBlt` + `SendInput` |
+| `src/wd_winapi.pas` | Win32 declarations used by the two units above |
 | `src/wd_protocol.pas` | protocol v1 (documented in the unit header) |
 | `src/wd_simd.pas` | XOR/sum/R↔B swap with SSE2/AVX2 (derived from `cross_simd.pas`) |
 | `client/` | web client; embedded via `tools/gen_client_inc.sh` → `src/wd_clientfiles.inc` |
 | `demo/` | `webdesktopdemo` (LCL) and `webdesktopconsole` (service/console) |
 | `tests/test_simd.pas` | checks the SIMD routines against the scalar reference |
 | `tests/test_password.pas` | PBKDF2 test vectors, hash format, rejected formats, rehash |
+| `tests/winapp/` | small LCL app (edit, memo, button, menu with Ctrl shortcut) to check input on Windows |
 
 ## Usage
 
@@ -46,11 +57,13 @@ WD.Active := True;                // http://host:8080/
 
 In **console/service** applications, call `CheckSynchronize` in a loop
 (syWebSocket delivers events via `TThread.Queue`) — see
-`demo/webdesktopconsole.lpr`. Always activate/deactivate from the main thread
+`demo/webdesktopconsole.lpr` (it stops cleanly on SIGINT/SIGTERM on Linux and
+on Ctrl+C / console close on Windows). Always activate/deactivate from the main thread
 (and, in LCL apps, after `Application.Initialize`).
 
 After editing `client/`, run `tools/gen_client_inc.sh` (or set `ClientDir` to
-serve the files from disk during development).
+serve the files from disk during development). On Windows run it from Git
+Bash, passing FPC's `data2inc.exe` as the argument.
 
 ## Resolution
 
@@ -146,11 +159,59 @@ Also: per-IP login attempt limit, random tokens with expiry, Xvfb with
 it behind an HTTPS/WSS reverse proxy and set `WebSocketURL`
 (e.g. `wss://host/wd-ws`).
 
+## Windows
+
+`Backend` chooses how sessions are made (`bkAuto` = `bkWinHiddenDesktop` on
+Windows, `bkXvfb` on Linux):
+
+| Backend | What it does | Limits |
+|---|---|---|
+| `bkWinHiddenDesktop` (default) | One hidden desktop (`CreateDesktop`) per session, in the server's window station. The image is composed window by window with `PrintWindow`; input is posted to the windows as messages. Resolution free (follows the browser like on Linux). | See below. |
+| `bkWinConsole` | Streams the **real** desktop of the logged-in user (GDI capture of all monitors, `SendInput`). Full fidelity. | Only **one** session (use `SessionPolicy = spShared`; a second session is refused). Resolution = the monitors. No UAC/lock screen. Elevated windows ignore input unless the server is elevated. |
+
+`SessionCommand` runs **without a shell** (`CreateProcessW`); for shell syntax
+use `cmd.exe /c ...`. On Windows 11 `cmd.exe` opens in Windows Terminal,
+which doesn't work on a hidden desktop: use `conhost.exe cmd.exe`. Every
+process of a session runs in a job object: ending the session (or the server
+dying, even killed from Task Manager) terminates all of them. On a normal
+stop the windows first get `WM_CLOSE` (2 s) before the job is terminated.
+
+Isolation (`IsolateSessions`): environment whitelist (`SystemRoot`, `PATH`,
+`ProgramFiles`… — nothing else from the server), `TEMP`/`TMP` per session;
+with a home directory, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`,
+`HOMEDRIVE`/`HOMEPATH` point into it. Programs that ask the shell for known
+folders ignore those variables. Also exported: `WEBDESKTOP_DESKTOP`,
+`WEBDESKTOP_WIDTH`, `WEBDESKTOP_HEIGHT`. As on Linux, everything runs as the
+same OS user. Clipboard and global atoms are shared by all desktops.
+
+Hidden desktop limits (it is not a real screen):
+- Aim at **classic Win32/GDI and LCL programs**. GPU-rendered content
+  (DirectX, Chromium/Edge/Electron, WinUI/UWP such as the Windows 11
+  Notepad/Calculator) may show black or not open on the hidden desktop.
+- There is no taskbar or explorer: windows can't be minimized (the button
+  is ignored). Maximized windows are fitted to the browser's size.
+- Tested with an LCL app (`tests/winapp`) and `conhost.exe cmd.exe`: window
+  move/resize by the title bar/borders, close/maximize/restore buttons and
+  title bar double click, clicks, double clicks, wheel, typing (accents,
+  `€`, AltGr), Ctrl shortcuts, menus (menu bar, context menus — mouse clicks
+  on menus are replayed as keys — and from the keyboard), modal dialogs.
+  Not working: scroll-bar dragging and drag & drop between windows (modal
+  loops that read the real mouse); hover effects that rely on
+  `TrackMouseEvent`.
+- The technique (hidden desktop + `PrintWindow` + posted input) is also
+  used by "hidden VNC" malware: antivirus/EDR products may flag it.
+  Sign the executables.
+
+The server should run as a normal program of a logged-in user (for a
+machine without anyone logged in: autologon). As a Windows service
+(session 0) it is untested.
+
 ## Known limitations
 
 - syWebSocket: separate port from HTTP, binds without `SO_REUSEADDR`
-  (re-activating right after use may fail for ~60 s — `Activate` detects it and
-  reports it; the fix is `FSock.EnableReuse(True)` before `Bind` in
-  `TsyWebSocketServer.Execute`), blocking sends (a slow client delays the
+  (on Linux, re-activating right after use may fail for ~60 s — `Activate`
+  detects it and reports it; the fix is `FSock.EnableReuse(True)` before
+  `Bind` in `TsyWebSocketServer.Execute`, Linux only: on Windows
+  `SO_REUSEADDR` would allow another process to bind the same port), blocking sends (a slow client delays the
   others in the same session), input goes through the main thread.
 - Delta by whole row band (no tiles); no audio or clipboard yet.
