@@ -23,7 +23,13 @@ type
     FCheck: TCheckBox;
     FCombo: TComboBox;
     FStatus: TLabel;
+    FScroll: TScrollBar;
+    FList, FDrop: TListBox;
     FClicks: Integer;
+    procedure ScrollChange(Sender: TObject);
+    procedure DropOver(Sender, Source: TObject; X, Y: Integer;
+      State: TDragState; var Accept: Boolean);
+    procedure DropDrop(Sender, Source: TObject; X, Y: Integer);
     procedure ButtonClick(Sender: TObject);
     procedure CountClick(Sender: TObject);
     procedure AboutClick(Sender: TObject);
@@ -38,10 +44,11 @@ constructor TTestForm.CreateNew(AOwner: TComponent; Num: Integer);
 var
   MM: TMainMenu;
   M, I: TMenuItem;
+  N: Integer;
 begin
   inherited CreateNew(AOwner, Num);
   Caption := 'WD test ' + GetEnvironmentVariable('WEBDESKTOP_USER');
-  SetBounds(40, 40, 560, 380);
+  SetBounds(40, 40, 700, 380);
   KeyPreview := True;
   OnKeyDown := @FormKeyDown;
 
@@ -81,6 +88,26 @@ begin
   FCombo.Items.CommaText := 'Um,Dois,Tres,Quatro';
   FCombo.ItemIndex := 0;
 
+  FScroll := TScrollBar.Create(Self);
+  FScroll.Parent := Self;
+  FScroll.SetBounds(280, 120, 160, 20);
+  FScroll.Max := 100;
+  FScroll.PageSize := 10;
+  FScroll.OnChange := @ScrollChange;
+
+  // long list (window scroll bar) and drag & drop source/target
+  FList := TListBox.Create(Self);
+  FList.Parent := Self;
+  FList.SetBounds(460, 10, 100, 190);
+  for N := 1 to 60 do FList.Items.Add('item ' + IntToStr(N));
+  FList.DragMode := dmAutomatic;
+
+  FDrop := TListBox.Create(Self);
+  FDrop.Parent := Self;
+  FDrop.SetBounds(580, 10, 100, 190);
+  FDrop.OnDragOver := @DropOver;
+  FDrop.OnDragDrop := @DropDrop;
+
   FStatus := TLabel.Create(Self);
   FStatus.Parent := Self;
   FStatus.SetBounds(10, 210, 530, 24);
@@ -91,6 +118,25 @@ end;
 procedure TTestForm.SetStatus(const S: String);
 begin
   FStatus.Caption := S;
+end;
+
+procedure TTestForm.ScrollChange(Sender: TObject);
+begin
+  SetStatus(Format('scrollbar %d', [FScroll.Position]));
+end;
+
+procedure TTestForm.DropOver(Sender, Source: TObject; X, Y: Integer;
+  State: TDragState; var Accept: Boolean);
+begin
+  Accept := Source = FList;
+end;
+
+procedure TTestForm.DropDrop(Sender, Source: TObject; X, Y: Integer);
+begin
+  if FList.ItemIndex >= 0 then begin
+    FDrop.Items.Add(FList.Items[FList.ItemIndex]);
+    SetStatus('soltou ' + FList.Items[FList.ItemIndex]);
+  end;
 end;
 
 procedure TTestForm.ButtonClick(Sender: TObject);

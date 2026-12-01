@@ -3,6 +3,11 @@ unit wd_capture;
 { Capture + input injection thread for ONE session screen (portable; the
   platform part is a TWDFrameSource from the session's TWDDesktopHost).
 
+  Statistics: with the environment variable WEBDESKTOP_STATS=<seconds> the
+  thread logs, every <seconds>, the frames per second and the average time
+  of each stage (grab, XOR/band, zstd, send) and the bytes sent, to find
+  where the time goes.
+
   Loop:
     1. Wait for the next frame (or until an input event arrives).
     2. Inject pending input.
@@ -58,6 +63,14 @@ type
     FCursorMsg: TBytes;
     FCursorSerial: LongWord;
     FZstd: TWDZstdCompressor;
+    // statistics (WEBDESKTOP_STATS)
+    FStatsEvery: Int64;     // microseconds, 0 = off
+    FStatsStart: Int64;
+    FStTicks, FStFrames: Integer;
+    FStGrab, FStDelta, FStZstd, FStSend, FStTick: Int64;
+    FStBytes, FStRows: Int64;
+    FStMaxTick: Int64;
+    procedure StatsReport;
 
     procedure Log(const S: String);
     procedure SourceLog(const S: String);
@@ -242,9 +255,33 @@ begin
   FHaveLast := False;
 end;
 
+procedure TWDCaptureThread.StatsReport;
+var
+  Secs: Double;
+  N: Integer;
+begin
+  Secs := (WDMicroTime - FStatsStart) / 1e6;
+  if Secs <= 0 then Exit;
+  N := FStTicks;
+  if N = 0 then N := 1;
+  Log(Format('stats %.1fs: %d ticks (%.1f/s), %d quadros com mudanca (%.1f/s), ' +
+    'media ms: grab %.2f, xor %.2f, zstd %.2f, envio %.2f, tick %.2f (max %.1f); ' +
+    '%.0f KB/s, %.0f linhas/quadro',
+    [Secs, FStTicks, FStTicks / Secs, FStFrames, FStFrames / Secs,
+     FStGrab / N / 1000, FStDelta / N / 1000, FStZstd / N / 1000,
+     FStSend / N / 1000, FStTick / N / 1000, FStMaxTick / 1000,
+     FStBytes / 1024 / Secs, FStRows / EnsureRangeInt(FStFrames, 1, MaxInt)]));
+  FStatsStart := WDMicroTime;
+  FStTicks := 0; FStFrames := 0;
+  FStGrab := 0; FStDelta := 0; FStZstd := 0; FStSend := 0; FStTick := 0;
+  FStBytes := 0; FStRows := 0; FStMaxTick := 0;
+end;
+
 function TWDCaptureThread.Setup: Boolean;
 begin
   Result := False;
+  FStatsEvery := Int64(StrToIntDef(GetEnvironmentVariable('WEBDESKTOP_STATS'), 0)) * 1000000;
+  FStatsStart := WDMicroTime;
   FSource := FHost.CreateFrameSource(@SourceLog);
   if FSource = nil then begin
     Log('Backend sem fonte de captura');
@@ -405,11 +442,14 @@ var
   i: Integer;
   C: TWDStreamClient;
   Tmp: PByte;
+  T0, T1, T2, T3, T4: Int64;
 begin
   if ClientCount = 0 then Exit;   // nobody watching: don't spend CPU
+  T0 := WDMicroTime;
   CheckGeometry;
   if Terminated or not FSource.Grab(FCur) then Exit;
   UpdatePointerAndCursor(PointerMoved);
+  T1 := WDMicroTime;
 
   LineSize := FScreenW * 4;
   Changed := False;
@@ -428,9 +468,12 @@ begin
     end;
   end;
 
+  T2 := WDMicroTime;
   if Changed then begin
     Inc(FSeq);
     DeltaMsg := BuildFrame(WD_MSG_XORDELTA, FDelta, Top, Bottom - Top + 1);
+    Inc(FStFrames);
+    Inc(FStRows, Bottom - Top + 1);
   end;
 
   EnterCriticalSection(FClientsLock);
@@ -444,6 +487,8 @@ begin
       KeyMsg := BuildFrame(WD_MSG_KEYFRAME, FCur, 0, FScreenH);
     if PointerMoved and not Changed then
       PtrMsg := BuildPointerMsg;
+    T3 := WDMicroTime;
+    Inc(FStBytes, Length(DeltaMsg) + Length(KeyMsg) + Length(PtrMsg));
 
     for i := 0 to FClients.Count - 1 do begin
       C := TWDStreamClient(FClients[i]);
@@ -470,6 +515,16 @@ begin
   finally
     LeaveCriticalSection(FClientsLock);
   end;
+
+  T4 := WDMicroTime;
+  Inc(FStTicks);
+  Inc(FStGrab, T1 - T0);
+  Inc(FStDelta, T2 - T1);
+  Inc(FStZstd, T3 - T2);
+  Inc(FStSend, T4 - T3);
+  Inc(FStTick, T4 - T0);
+  if T4 - T0 > FStMaxTick then FStMaxTick := T4 - T0;
+  if (FStatsEvery > 0) and (T4 - FStatsStart >= FStatsEvery) then StatsReport;
 
   // current frame becomes the reference
   Tmp := FLast;

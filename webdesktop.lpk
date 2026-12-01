@@ -105,6 +105,11 @@
         <UnitName Value="wd_windesktop"/>
       </Item>
       <Item>
+        <Filename Value="src/wd_dxgi.pas"/>
+        <AddToUsesPkgSection Value="False"/>
+        <UnitName Value="wd_dxgi"/>
+      </Item>
+      <Item>
         <Filename Value="src/wd_capture_win.pas"/>
         <AddToUsesPkgSection Value="False"/>
         <UnitName Value="wd_capture_win"/>

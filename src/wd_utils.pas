@@ -5,11 +5,13 @@ unit wd_utils;
 interface
 
 uses
-  SysUtils{$IFDEF UNIX}, BaseUnix{$ENDIF}{$IFDEF WINDOWS}, Windows{$ENDIF};
+  SysUtils{$IFDEF UNIX}, BaseUnix, Unix{$ENDIF}{$IFDEF LINUX}, Linux{$ENDIF}{$IFDEF WINDOWS}, Windows{$ENDIF};
 
 function EnsureRangeInt(V, AMin, AMax: Integer): Integer; inline;
 function Min255(V: Integer): Byte; inline;
 procedure FreeMemAndNil(var P: PByte);
+{ Monotonic clock in microseconds (for measurements). }
+function WDMicroTime: Int64;
 { Random bytes from the OS CSPRNG (/dev/urandom, BCryptGenRandom) as hex (2*ByteCount characters). }
 function RandomHex(ByteCount: Integer): String;
 { Constant-time string comparison (avoids timing attacks on passwords/tokens). }
@@ -45,6 +47,36 @@ function Min255(V: Integer): Byte;
 begin
   if V > 255 then Result := 255 else Result := V;
 end;
+
+{$IFDEF WINDOWS}
+var
+  GQPCFreq: Int64 = 0;
+{$ENDIF}
+
+function WDMicroTime: Int64;
+{$IF DEFINED(WINDOWS)}
+var
+  C: Int64;
+begin
+  if GQPCFreq = 0 then QueryPerformanceFrequency(GQPCFreq);
+  QueryPerformanceCounter(C);
+  Result := C div GQPCFreq * 1000000 + (C mod GQPCFreq) * 1000000 div GQPCFreq;
+end;
+{$ELSEIF DEFINED(LINUX)}
+var
+  TS: TTimeSpec;
+begin
+  clock_gettime(CLOCK_MONOTONIC, @TS);
+  Result := Int64(TS.tv_sec) * 1000000 + TS.tv_nsec div 1000;
+end;
+{$ELSE}
+var
+  TP: TTimeVal;
+begin
+  fpGetTimeOfDay(@TP, nil);
+  Result := Int64(TP.tv_sec) * 1000000 + TP.tv_usec;
+end;
+{$ENDIF}
 
 procedure FreeMemAndNil(var P: PByte);
 begin

@@ -205,13 +205,57 @@ Lessons (hidden desktop):
   which `PrintWindow` paints black: blit only
   `DWMWA_EXTENDED_FRAME_BOUNDS`. Hit testing still uses the full rect (the
   invisible border is where resizing starts, as on a real screen).
-- `PW_RENDERFULLCONTENT` works for conhost and LCL windows on the hidden
-  desktop; flag 0 is the per-window fallback when it gives all zeros.
+- **Performance (measured, see README "Performance diagnostics")**:
+  `PrintWindow(PW_RENDERFULLCONTENT)` asks DWM for the window surface; in
+  the VirtualBox VM (no GPU, DWM in software) it cost 38.7 ms for a 993x519
+  window, against 2.6 ms for plain `PrintWindow(hwnd, dc, 0)` (the window
+  paints itself). With flag 2 the grab took ~40 ms of the 50 ms frame
+  budget with ONE window: that was the slowness seen in the browser (not
+  the client: Edge on the same VM decodes and paints a dragged-window
+  frame in ~6 ms). Flag 0 alone was tried and rejected by the user (the
+  frame comes out in the classic style). Then a hybrid was tried and also
+  rejected: GPU-drawn parts of a window come out black with flag 0 (the
+  Windows 11 Notepad tab strip), and the "client all black → use DWM"
+  check can't see a partly black client. **Final decision (user,
+  2026-11-30): `PW_RENDERFULLCONTENT` for every window, every frame**
+  (~40 ms per window in the VM; ~80 ms with Notepad full screen). For
+  reference, the rejected hybrid: `PaintWindow` took the whole window with
+  `PW_RENDERFULLCONTENT` only when the frame may have changed (new window,
+  size, `WS_ACTIVECAPTION` change via `GetWindowInfo`, `GUI_INMENUMODE`,
+  a tracked scroll bar of the window itself, or every 1000 ms) and every
+  frame prints only the client area with `PW_CLIENTONLY` into the same
+  bitmap (viewport origin = client offset, clipped). If the client area is
+  black that way but not through DWM, the window is marked GPU and always
+  printed with `PW_RENDERFULLCONTENT` (grab ~12 ms at 1280x720 with one
+  LCL window). The frame is DWM's, so `CaptionButtonAt` uses the Windows 11
+  layout (close button measured by hit test, see below). Real hardware was
+  not measured. Ideas if speed matters later: skip windows that didn't
+  change (no API tells that cross-process), or lower MaxFPS while idle.
+- Windows 11 Notepad (WinUI, packaged) on the hidden desktop: renders
+  correctly with flag 2, typing works after a click in the text. Its
+  launcher exits at once (as `SessionCommand` it logs out), and it
+  restores the real user's tabs (state in the real profile).
 - Windows 11 answers `HTCAPTION` to `WM_NCHITTEST` over the maximize and
-  minimize buttons (only `HTCLOSE` is reported): `CaptionButtonAt` measures
-  the close button with the hit test (binary search) and derives the others
-  (`GetTitleBarInfo` tells which exist). `SM_CXSIZE` (36) is not the real
-  button width (46 at 100%).
+  minimize buttons (only `HTCLOSE` is reported): `CaptionButtonAt`
+  measures the close button with the hit test (binary search) and derives
+  the others (`GetTitleBarInfo` tells which exist). `SM_CXSIZE` (36) is not
+  the real button width (46 at 100%).
+- **Console backend: DXGI Desktop Duplication** (`wd_dxgi.pas`). GDI
+  `BitBlt` of the 1920x966 screen cost ~37 ms per frame in the VM; DXGI
+  ~3.3 ms (same screen, same activity). One `IDXGIOutputDuplication` per
+  monitor of the D3D11 device's adapter, a staging texture per monitor,
+  `AcquireNextFrame(0)` (no wait: unchanged = no copy), `CopyResource` +
+  `Map`, then only the move-destination and dirty rects are copied into a
+  BGRA image of the virtual screen. `ACCESS_LOST` (UAC/lock screen, mode
+  change) → duplication recreated (tries every 250 ms; no image while the
+  secure desktop is up). d3d11.dll is loaded dynamically; any failure
+  (no DXGI 1.2, rotated monitor, `DuplicateOutput` error) falls back to
+  GDI with a log line. `WEBDESKTOP_CAPTURE=gdi` forces GDI. The COM
+  interfaces are declared by hand in vtable order (placeholders for
+  unused methods). The cursor still comes from `GetCursorInfo`. Verified
+  in the VM (VirtualBox WDDM adapter): image correct, stats above. Not
+  verified: multiple monitors, desktop switches (UAC) during capture, GPUs
+  of real hardware.
 - Keyboard: mixing "post `WM_KEYDOWN`, let `TranslateMessage` make the
   `WM_CHAR`" with "post `WM_CHAR`" reorders characters (TranslateMessage
   queues its `WM_CHAR` behind ours). Now text always goes as an explicit
@@ -258,8 +302,36 @@ running as a service, apps other than conhost/LCL, `tests/smoke.py` as is
 (a scratch client decoding zstd via ctypes + PNG snapshots was used), the
 Linux build after these changes.
 
-Open items / ideas: scroll-bar dragging and drag & drop (modal loops);
-hover effects (`TrackMouseEvent`/`WM_MOUSELEAVE`); per-frame
+Scroll bars (added later the same day): DefWindowProc's scroll tracking
+loop reads the real mouse, so a press on a window scroll bar (`HTVSCROLL`/
+`HTHSCROLL`) or on a `ScrollBar` control is tracked by the capture thread:
+`GetScrollBarInfo` gives the part under the pointer (arrows, page areas,
+thumb), `GetScrollInfo` the range; the app gets posted
+`WM_VSCROLL`/`WM_HSCROLL` (`SB_LINE*`/`SB_PAGE*` with auto-repeat 400 ms +
+every frame, `SB_THUMBTRACK` while dragging with Windows' thumb-to-position
+mapping, `SB_THUMBPOSITION` + `SB_ENDSCROLL` on release; for controls the
+parent gets them with the control in lParam). Both functions work across
+processes. Positions travel in the 16-bit HIWORD (apps that read
+`SIF_TRACKPOS` for 32-bit ranges get nothing extra). Verified: TListBox
+thumb drag and page click, TScrollBar thumb drag, page click, arrow held.
+
+Drag & drop: **`GetCursorPos` fails (ERROR_ACCESS_DENIED, 0,0) for a thread
+on a hidden desktop**, and `SetCursorPos` too: only the input desktop has a
+cursor position (checked with a test desktop). Drag & drop *inside an LCL
+program* works anyway (the LCL drag manager follows the mouse messages;
+verified list box → list box). OLE `DoDragDrop` between different programs
+polls the cursor position and the physical button state, so it can't work
+with posted messages (by analysis, not tested: no OLE drag source in the
+VM). Ways out, both large: (a) inject a DLL into the session's processes
+that hooks `GetCursorPos`/`GetPhysicalCursorPos`/`GetCursorInfo`/
+`GetAsyncKeyState` and answers from a per-session shared memory with the
+virtual pointer (needs 32- and 64-bit DLLs, injection into child
+processes, and looks even more like malware to EDR); (b) the RDS backend
+(M5), where sessions are real.
+
+Open items / ideas: OLE drag & drop between programs (above); apps that
+call `GetCursorPos` for other things (e.g. popup position on Shift+F10,
+custom-drawn hover) get 0,0; hover effects (`TrackMouseEvent`/`WM_MOUSELEAVE`); per-frame
 `PrintWindow` of every window (cost grows with windows; skip unchanged
 ones?); DXGI capture for the console backend; clipboard; GPU content.
 

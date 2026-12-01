@@ -31,7 +31,8 @@ the X server, not the toolkit.
 | `src/wd_capture_x11.pas` | X11 frame source: XShm capture, cursor (XFixes), input (XTEST) |
 | `src/wd_xrandr.pas` | minimal RandR 1.2 bindings and display resizing |
 | `src/wd_windesktop.pas` | Windows hosts: hidden desktop / real desktop, processes in a job object, environment |
-| `src/wd_capture_win.pas` | Windows frame sources: window compositor (`PrintWindow`) + posted input; screen `BitBlt` + `SendInput` |
+| `src/wd_capture_win.pas` | Windows frame sources: window compositor (`PrintWindow`) + posted input; real screen (DXGI or `BitBlt`) + `SendInput` |
+| `src/wd_dxgi.pas` | DXGI Desktop Duplication capture (hand-written D3D11/DXGI COM declarations) for the console backend |
 | `src/wd_winapi.pas` | Win32 declarations used by the two units above |
 | `src/wd_protocol.pas` | protocol v1 (documented in the unit header) |
 | `src/wd_simd.pas` | XOR/sum/R↔B swap with SSE2/AVX2 (derived from `cross_simd.pas`) |
@@ -167,7 +168,7 @@ Windows, `bkXvfb` on Linux):
 | Backend | What it does | Limits |
 |---|---|---|
 | `bkWinHiddenDesktop` (default) | One hidden desktop (`CreateDesktop`) per session, in the server's window station. The image is composed window by window with `PrintWindow`; input is posted to the windows as messages. Resolution free (follows the browser like on Linux). | See below. |
-| `bkWinConsole` | Streams the **real** desktop of the logged-in user (GDI capture of all monitors, `SendInput`). Full fidelity. | Only **one** session (use `SessionPolicy = spShared`; a second session is refused). Resolution = the monitors. No UAC/lock screen. Elevated windows ignore input unless the server is elevated. |
+| `bkWinConsole` | Streams the **real** desktop of the logged-in user (all monitors, `SendInput`). Captured with DXGI Desktop Duplication (only what changed is copied; falls back to GDI `BitBlt` where DXGI is unavailable; `WEBDESKTOP_CAPTURE=gdi` forces GDI). Full fidelity. | Only **one** session (use `SessionPolicy = spShared`; a second session is refused). Resolution = the monitors. No UAC/lock screen. Elevated windows ignore input unless the server is elevated. |
 
 `SessionCommand` runs **without a shell** (`CreateProcessW`); for shell syntax
 use `cmd.exe /c ...`. On Windows 11 `cmd.exe` opens in Windows Terminal,
@@ -185,19 +186,31 @@ folders ignore those variables. Also exported: `WEBDESKTOP_DESKTOP`,
 same OS user. Clipboard and global atoms are shared by all desktops.
 
 Hidden desktop limits (it is not a real screen):
-- Aim at **classic Win32/GDI and LCL programs**. GPU-rendered content
-  (DirectX, Chromium/Edge/Electron, WinUI/UWP such as the Windows 11
-  Notepad/Calculator) may show black or not open on the hidden desktop.
+- Every window is printed through DWM every frame
+  (`PW_RENDERFULLCONTENT`): Windows 10/11 frames and GPU-drawn content
+  come out right (checked with the Windows 11 Notepad and its tabs). Without
+  a GPU (VMs) this is slow: tens of ms per large window per frame.
+- Packaged apps (Windows 11 Notepad, Calculator...): their launcher
+  (`notepad.exe`) hands over to the real app and exits at once, so as
+  `SessionCommand` it ends the session (logout); start them from a shell
+  or another program of the session. They keep their state in the real
+  user profile (they ignore the session's `LOCALAPPDATA`): every session
+  sees, e.g., the same restored Notepad tabs.
 - There is no taskbar or explorer: windows can't be minimized (the button
   is ignored). Maximized windows are fitted to the browser's size.
 - Tested with an LCL app (`tests/winapp`) and `conhost.exe cmd.exe`: window
   move/resize by the title bar/borders, close/maximize/restore buttons and
   title bar double click, clicks, double clicks, wheel, typing (accents,
   `€`, AltGr), Ctrl shortcuts, menus (menu bar, context menus — mouse clicks
-  on menus are replayed as keys — and from the keyboard), modal dialogs.
-  Not working: scroll-bar dragging and drag & drop between windows (modal
-  loops that read the real mouse); hover effects that rely on
-  `TrackMouseEvent`.
+  on menus are replayed as keys — and from the keyboard), modal dialogs,
+  scroll bars (thumb drag, page clicks, arrows with auto-repeat — tracked
+  by the server, since Windows' own tracking loop reads the real mouse),
+  drag & drop inside an LCL program (LCL drag manager).
+  Not working: OLE drag & drop between **different** programs (files, text
+  from one app to another): `DoDragDrop` reads the cursor position and the
+  physical button state, and `GetCursorPos` fails on a hidden desktop (no
+  desktop but the input one has a cursor). Hover effects that rely on
+  `TrackMouseEvent` don't fire either.
 - The technique (hidden desktop + `PrintWindow` + posted input) is also
   used by "hidden VNC" malware: antivirus/EDR products may flag it.
   Sign the executables.
@@ -205,6 +218,23 @@ Hidden desktop limits (it is not a real screen):
 The server should run as a normal program of a logged-in user (for a
 machine without anyone logged in: autologon). As a Windows service
 (session 0) it is untested.
+
+## Performance diagnostics
+
+Set the environment variable `WEBDESKTOP_STATS=<seconds>` in the server
+process: every capture thread then logs ticks/s, frames with changes/s, the
+average time of each stage (grab, XOR, zstd, send) and KB/s. Measured in a
+VirtualBox VM (Windows 11, no 3D acceleration), hidden desktop 1280x720:
+grab ~40 ms per frame with one 993x519 window, ~80 ms with the Windows 11
+Notepad filling the screen (~12 frames/s), everything else < 1 ms per
+frame — the window printing through DWM is the cost, and it is much
+lower with a real GPU. Console backend, 1920x966: grab ~3.3 ms
+with DXGI against ~37 ms with GDI. In Edge on the same VM the client
+spends ~6 ms per frame while a window is dragged and ~11 ms per full
+keyframe. `MaxFPS` (default 20) sets the input
+to screen delay: ~45 ms on average at 20 fps, ~33 ms at 60 fps, at the cost
+of capturing every tick even when nothing changes (~9 ms of CPU per tick
+per session in that VM). The console demo takes `WD_FPS`.
 
 ## Known limitations
 

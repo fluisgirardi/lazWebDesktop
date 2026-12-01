@@ -78,7 +78,11 @@ const
 
   WD_GA_ROOT = 2;
 
+  WD_PW_CLIENTONLY        = $0001;
   WD_PW_RENDERFULLCONTENT = $0002;
+
+  WD_WS_ACTIVECAPTION = $0001;
+  WD_GUI_INMENUMODE = $0004;
 
   WD_CURSOR_SHOWING = $0001;
 
@@ -96,6 +100,25 @@ const
   WD_MF_HILITE = $0080;
   WD_MF_SEPARATOR = $0800;
   WD_SC_KEYMENU = $F100;
+
+  // scroll bars
+  WD_OBJID_CLIENT  = LONG($FFFFFFFC);
+  WD_OBJID_VSCROLL = LONG($FFFFFFFB);
+  WD_OBJID_HSCROLL = LONG($FFFFFFFA);
+  WD_SB_HORZ = 0;
+  WD_SB_VERT = 1;
+  WD_SB_CTL  = 2;
+  WD_SBS_VERT = $0001;
+  WD_SIF_ALL = $0017;
+  WD_SB_LINEUP = 0;
+  WD_SB_LINEDOWN = 1;
+  WD_SB_PAGEUP = 2;
+  WD_SB_PAGEDOWN = 3;
+  WD_SB_THUMBPOSITION = 4;
+  WD_SB_THUMBTRACK = 5;
+  WD_SB_ENDSCROLL = 8;
+  WD_STATE_SYSTEM_UNAVAILABLE = $0001;
+  WD_STATE_SYSTEM_INVISIBLE = $8000;
 
   // CreateDesktop access
   WD_DESKTOP_ALL = $01FF or $000F0000 {STANDARD_RIGHTS_REQUIRED};
@@ -174,6 +197,38 @@ type
     cbSize: DWORD;
     rcTitleBar: TRect;
     rgstate: array[0..5] of DWORD;  // 2 min, 3 max, 4 help, 5 close
+  end;
+
+  TWDScrollBarInfo = record
+    cbSize: DWORD;
+    rcScrollBar: TRect;
+    dxyLineButton: Integer;
+    xyThumbTop: Integer;
+    xyThumbBottom: Integer;
+    reserved: Integer;
+    rgstate: array[0..5] of DWORD;
+  end;
+
+  TWDScrollInfo = record
+    cbSize: UINT;
+    fMask: UINT;
+    nMin, nMax: Integer;
+    nPage: UINT;
+    nPos: Integer;
+    nTrackPos: Integer;
+  end;
+
+  TWDWindowInfo = record
+    cbSize: DWORD;
+    rcWindow: TRect;
+    rcClient: TRect;
+    dwStyle: DWORD;
+    dwExStyle: DWORD;
+    dwWindowStatus: DWORD;
+    cxWindowBorders: UINT;
+    cyWindowBorders: UINT;
+    atomWindowType: Word;
+    wCreatorVersion: Word;
   end;
 
   TWDStartupInfoW = record
@@ -291,6 +346,12 @@ function WD_GetMenuItemCount(hMenu: HMENU): Integer; stdcall;
   external 'user32.dll' name 'GetMenuItemCount';
 function WD_GetMenuState(hMenu: HMENU; uId, uFlags: UINT): UINT; stdcall;
   external 'user32.dll' name 'GetMenuState';
+function WD_GetScrollBarInfo(h: HWND; idObject: LONG; var psbi: TWDScrollBarInfo): BOOL; stdcall;
+  external 'user32.dll' name 'GetScrollBarInfo';
+function WD_GetScrollInfo(h: HWND; nBar: Integer; var lpsi: TWDScrollInfo): BOOL; stdcall;
+  external 'user32.dll' name 'GetScrollInfo';
+function WD_GetWindowInfo(h: HWND; var pwi: TWDWindowInfo): BOOL; stdcall;
+  external 'user32.dll' name 'GetWindowInfo';
 function WD_GetLastActivePopup(h: HWND): HWND; stdcall;
   external 'user32.dll' name 'GetLastActivePopup';
 

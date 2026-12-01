@@ -13,6 +13,7 @@ program webdesktopconsole;
              WD_BACKEND auto | xvfb | win-console | win-hidden-desktop
              WD_POLICY  shared | peruser | perconnection (default peruser;
                         win-console needs shared)
+             WD_FPS     frames per second (default 20)
              WD_NOAUTH=1, WD_W, WD_H, WD_HTTP, WD_WSPORT (ports) }
 
 {$mode objfpc}{$H+}
@@ -114,6 +115,7 @@ begin
     WD.WebSocketPort := StrToIntDef(GetEnvironmentVariable('WD_WSPORT'), 9080);
     WD.RequireAuthentication := GetEnvironmentVariable('WD_NOAUTH') <> '1';
     WD.UserHomeBase := GetEnvironmentVariable('WD_HOMES');
+    WD.MaxFPS := StrToIntDef(GetEnvironmentVariable('WD_FPS'), WD.MaxFPS);
     case GetEnvironmentVariable('WD_RESMODE') of
       'fixed': WD.ResolutionMode := rmFixed;
       'login': WD.ResolutionMode := rmClientLogin;

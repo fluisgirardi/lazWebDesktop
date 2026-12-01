@@ -71,11 +71,13 @@ type
   private
     FHost: TWDWinConsoleHost;
     FDib: TWDDib;
+    FDxgi: TObject;   // TWDDxgiCapture (wd_dxgi), nil = GDI
     FVX, FVY, FW, FH: Integer;
     FLastCursor: HCURSOR;
     FHaveCursor: Boolean;
     FPressed: array of TWDPressedKey;
     FButtons: Word;   // bit n = X11 button n is down
+    function OpenCapture: Boolean;
     procedure SendKeyVK(VK: Word; Ext, Down: Boolean);
     procedure SendUnicode(Ch: LongWord; Down: Boolean);
     procedure SendMouse(Flags: DWORD; Data: DWORD);
@@ -101,7 +103,6 @@ type
   TWDWinCacheEntry = record
     Wnd: HWND;
     Dib: TWDDib;
-    Mode: Integer;     // -1 undecided, 2 = PW_RENDERFULLCONTENT, 0 = plain
     Seen: Boolean;
   end;
 
@@ -133,6 +134,23 @@ type
     FLastClickBtn: Integer;
     FLastClickX, FLastClickY: Integer;
     FHoverWnd: HWND;
+    // scroll bar tracked by us (DefWindowProc's tracking loop reads the
+    // real mouse): which bar, which part, thumb drag state, auto-repeat
+    FSB: record
+      Active: Boolean;
+      Wnd: HWND;          // window that has the bar (or the scroll bar control)
+      Notify: HWND;       // receives WM_xSCROLL (the window, or the control's parent)
+      Ctl: HWND;          // lParam: the control, 0 for window bars
+      Obj: LONG;          // OBJID_VSCROLL / OBJID_HSCROLL / OBJID_CLIENT
+      Bar: Integer;       // SB_VERT / SB_HORZ / SB_CTL
+      Vert: Boolean;
+      Part: Integer;      // SB_LINEUP, SB_PAGEUP, SB_THUMBTRACK, SB_PAGEDOWN, SB_LINEDOWN
+      Info: TWDScrollBarInfo;
+      SI: TWDScrollInfo;
+      StartA: Integer;    // pointer position along the bar when pressed
+      LastPos: Integer;
+      NextRepeat: QWord;
+    end;
     FHoverHit: Integer;
     FLastCursor: HCURSOR;
     FHaveCursor: Boolean;
@@ -153,9 +171,15 @@ type
     function ChildAt(AParent: HWND; X, Y: Integer): HWND;
     function WindowAt(X, Y: Integer; out ATop: HWND): HWND;
     function HitTest(var AWnd: HWND; X, Y: Integer): Integer;
-    function CaptionButtonAt(ATop: HWND; X, Y: Integer): Integer;
+    function CaptionButtonAt(ATop: HWND; X, Y, AHit: Integer): Integer;
     function OpenPopupMenu: HWND;
     procedure MenuBarClick(ATop: HWND; X, Y: Integer);
+    function ScrollBarDown(ATarget: HWND; AHit, X, Y: Integer): Boolean;
+    function ScrollPartAt(X, Y: Integer): Integer;
+    procedure ScrollSend(ACode, APos: Integer);
+    procedure ScrollDrag;
+    procedure ScrollRepeat;
+    procedure ScrollUp;
     procedure PopupMenuClick(APopup: HWND; X, Y: Integer);
     function MouseKeys: WPARAM;
     procedure PostClientMouse(AWnd: HWND; Msg: UINT; HiWord_: Word; X, Y: Integer);
@@ -201,7 +225,7 @@ implementation
 {$IFDEF WINDOWS}
 
 uses
-  Math, wd_utils, wd_simd;
+  Math, wd_utils, wd_simd, wd_dxgi;
 
 const
   SWP_ASYNCWINDOWPOS_ = $4000;
@@ -464,6 +488,29 @@ begin
   inherited Destroy;
 end;
 
+function TWDWinConsoleSource.OpenCapture: Boolean;
+var
+  D: TWDDxgiCapture;
+begin
+  // DXGI Desktop Duplication: copies only what changed, nearly free on an
+  // idle screen; GDI BitBlt copies the whole screen each frame (~39 ms for
+  // 1920x966 in a VirtualBox VM). WEBDESKTOP_CAPTURE=gdi forces GDI.
+  FreeAndNil(FDxgi);
+  DibFree(FDib);
+  if not SameText(SysUtils.GetEnvironmentVariable('WEBDESKTOP_CAPTURE'), 'gdi') then begin
+    D := TWDDxgiCapture.Create(FLog);
+    if D.Open(FVX, FVY, FW, FH) then begin
+      FDxgi := D;
+      Exit(True);
+    end;
+    Log('Captura DXGI indisponivel (' + D.LastError + '): usando GDI');
+    D.Free;
+  end;
+  Result := DibCreate(FDib, FW, FH);
+  if Result then Log('Captura GDI (BitBlt)')
+  else Log('CreateDIBSection falhou');
+end;
+
 function TWDWinConsoleSource.Open(out AWidth, AHeight: Integer): Boolean;
 begin
   Result := False;
@@ -471,17 +518,15 @@ begin
   if not QuerySize(AWidth, AHeight) then Exit;
   FW := AWidth;
   FH := AHeight;
-  if not DibCreate(FDib, FW, FH) then begin
-    Log('CreateDIBSection falhou');
-    Exit;
-  end;
+  if not OpenCapture then Exit;
   Log(Format('Captura da tela real iniciada %dx%d (origem %d,%d)', [FW, FH, FVX, FVY]));
   Result := True;
 end;
 
 procedure TWDWinConsoleSource.Close;
 begin
-  if FDib.DC <> 0 then ReleaseAll;
+  if (FDib.DC <> 0) or (FDxgi <> nil) then ReleaseAll;
+  FreeAndNil(FDxgi);
   DibFree(FDib);
 end;
 
@@ -496,10 +541,10 @@ end;
 
 function TWDWinConsoleSource.SetCaptureSize(AWidth, AHeight: Integer): Boolean;
 begin
-  DibFree(FDib);
+  // monitors changed: start the capture again (DXGI or GDI)
   FW := AWidth;
   FH := AHeight;
-  Result := DibCreate(FDib, FW, FH);
+  Result := OpenCapture;
 end;
 
 function TWDWinConsoleSource.Grab(Dst: PByte): Boolean;
@@ -507,6 +552,11 @@ var
   ScreenDC: HDC;
 begin
   Result := False;
+  if FDxgi <> nil then begin
+    Result := TWDDxgiCapture(FDxgi).Grab(Dst);
+    if Result then SwapRB_SetA(Dst, SizeInt(FW) * FH * 4, $FF);
+    Exit;
+  end;
   if FDib.DC = 0 then Exit;
   ScreenDC := GetDC(0);
   if ScreenDC = 0 then Exit;
@@ -869,29 +919,18 @@ begin
   SetLength(FCache, Result + 1);
   FCache[Result] := Default(TWDWinCacheEntry);
   FCache[Result].Wnd := H;
-  FCache[Result].Mode := -1;
 end;
 
 procedure TWDWinHiddenSource.PaintWindow(var E: TWDWinCacheEntry; H: HWND);
-var
-  Size: SizeUInt;
 begin
-  Size := SizeUInt(E.Dib.W) * E.Dib.H * 4;
-  if E.Mode = 0 then begin
-    WD_PrintWindow(H, E.Dib.DC, 0);
-    Exit;
-  end;
+  { PW_RENDERFULLCONTENT every frame: DWM renders the window's surface, so
+    GPU-drawn parts (DirectX, WinUI such as the Windows 11 Notepad tabs,
+    Chromium) and the Windows 10/11 frame come out right. It is the slow
+    way without a GPU: measured in a VirtualBox VM, 38.7 ms for a 993x519
+    window against 2.6 ms for PrintWindow(0); the cheaper variants (flag 0,
+    and frame by DWM + client by flag 0) were tried and rejected by the
+    user: classic frame, and black GPU-drawn areas (Notepad tabs). }
   WD_PrintWindow(H, E.Dib.DC, WD_PW_RENDERFULLCONTENT);
-  if E.Mode = 2 then Exit;
-  // undecided: flag 2 may give a black image on a hidden desktop
-  GdiFlush;
-  if MemSumAuto(E.Dib.Bits, Size) <> 0 then begin
-    E.Mode := 2;
-    Exit;
-  end;
-  WD_PrintWindow(H, E.Dib.DC, 0);
-  GdiFlush;
-  if MemSumAuto(E.Dib.Bits, Size) <> 0 then E.Mode := 0;
 end;
 
 function TWDWinHiddenSource.Grab(Dst: PByte): Boolean;
@@ -904,6 +943,7 @@ begin
   Result := False;
   if FCanvas.DC = 0 then Exit;
   FlushReleases(False);
+  ScrollRepeat;
   RefreshWindows;
   for i := 0 to FWins.Count - 1 do
     FitWindow(HWND(FWins[i]), not CacheHas(HWND(FWins[i])));
@@ -1071,14 +1111,13 @@ begin
   end;
 end;
 
-function TWDWinHiddenSource.CaptionButtonAt(ATop: HWND; X, Y: Integer): Integer;
+function TWDWinHiddenSource.CaptionButtonAt(ATop: HWND; X, Y, AHit: Integer): Integer;
 const
   STATE_SYSTEM_INVISIBLE = $8000;
 var
   TBI: TWDTitleBarInfo;
-  Right, MidY, Lo_, Hi_, M, BtnW, Idx: Integer;
+  Right, MidY, Lo_, Hi_, M, BtnW, Idx, N: Integer;
   Order: array[0..3] of Integer;
-  N: Integer;
 
   function HitAt(AX: Integer): Integer;
   var
@@ -1091,10 +1130,12 @@ var
   end;
 
 begin
-  // On Windows 11 WM_NCHITTEST answers HTCAPTION over the maximize and
-  // minimize buttons (DWM draws them); only HTCLOSE is reported. Measure the
-  // close button with the hit test and derive the others from it.
-  Result := WD_HTCAPTION;
+  // The frame is DWM's (Windows 10/11 style). Windows 11 answers HTCAPTION
+  // to WM_NCHITTEST over the maximize and minimize buttons (DWM draws
+  // them); only HTCLOSE is reported. Measure the close button with the hit
+  // test and derive the others from it.
+  Result := AHit;
+  if AHit <> WD_HTCAPTION then Exit;
   TBI := Default(TWDTitleBarInfo);
   TBI.cbSize := SizeOf(TBI);
   if not WD_GetTitleBarInfo(ATop, TBI) then Exit;
@@ -1111,14 +1152,13 @@ begin
     if HitAt(M) = WD_HTCLOSE then Hi_ := M else Lo_ := M + 1;
   end;
   BtnW := Right - Lo_;
-  if BtnW < 8 then Exit;
+  if (BtnW < 8) or (X >= Right) then Exit;
   // buttons from the right: close, maximize, minimize, help
   N := 0;
   Order[N] := WD_HTCLOSE; Inc(N);
   if TBI.rgstate[3] and STATE_SYSTEM_INVISIBLE = 0 then begin Order[N] := WD_HTMAXBUTTON; Inc(N); end;
   if TBI.rgstate[2] and STATE_SYSTEM_INVISIBLE = 0 then begin Order[N] := WD_HTMINBUTTON; Inc(N); end;
   if TBI.rgstate[4] and STATE_SYSTEM_INVISIBLE = 0 then begin Order[N] := WD_HTHELP; Inc(N); end;
-  if X >= Right then Exit;
   Idx := (Right - 1 - X) div BtnW;
   if Idx < N then Result := Order[Idx];
 end;
@@ -1201,6 +1241,143 @@ begin
   end;
   PostKey(APopup, VK_RETURN, False, True, False);
   PostKey(APopup, VK_RETURN, False, False, False);
+end;
+
+{ Scroll bars: DefWindowProc tracks a pressed scroll bar in a modal loop
+  that reads the real mouse, so the tracking is done here: the part under
+  the pointer comes from GetScrollBarInfo and the app gets the same
+  WM_VSCROLL/WM_HSCROLL notifications (line/page with auto-repeat, thumb
+  track/position, end scroll) that the real loop would send. }
+
+function TWDWinHiddenSource.ScrollPartAt(X, Y: Integer): Integer;
+var
+  A, Len: Integer;
+begin
+  with FSB.Info do begin
+    if FSB.Vert then begin
+      A := Y - rcScrollBar.Top;
+      Len := rcScrollBar.Bottom - rcScrollBar.Top;
+    end else begin
+      A := X - rcScrollBar.Left;
+      Len := rcScrollBar.Right - rcScrollBar.Left;
+    end;
+    if A < dxyLineButton then Result := WD_SB_LINEUP
+    else if A >= Len - dxyLineButton then Result := WD_SB_LINEDOWN
+    else if A < xyThumbTop then Result := WD_SB_PAGEUP
+    else if A < xyThumbBottom then Result := WD_SB_THUMBTRACK
+    else Result := WD_SB_PAGEDOWN;
+  end;
+end;
+
+procedure TWDWinHiddenSource.ScrollSend(ACode, APos: Integer);
+var
+  Msg: UINT;
+begin
+  if FSB.Vert then Msg := WM_VSCROLL else Msg := WM_HSCROLL;
+  PostMessageW(FSB.Notify, Msg, WPARAM(Word(ACode)) or (WPARAM(Word(APos)) shl 16),
+    LPARAM(FSB.Ctl));
+end;
+
+function TWDWinHiddenSource.ScrollBarDown(ATarget: HWND; AHit, X, Y: Integer): Boolean;
+begin
+  Result := False;
+  FSB.Active := False;
+  FSB.Wnd := ATarget;
+  FSB.Ctl := 0;
+  FSB.Notify := ATarget;
+  case AHit of
+    WD_HTVSCROLL:
+      begin FSB.Obj := WD_OBJID_VSCROLL; FSB.Bar := WD_SB_VERT; FSB.Vert := True; end;
+    WD_HTHSCROLL:
+      begin FSB.Obj := WD_OBJID_HSCROLL; FSB.Bar := WD_SB_HORZ; FSB.Vert := False; end;
+    WD_HTCLIENT:
+      begin
+        if not WindowClassIs(ATarget, 'ScrollBar') then Exit;
+        FSB.Obj := WD_OBJID_CLIENT;
+        FSB.Bar := WD_SB_CTL;
+        FSB.Vert := GetWindowLong(ATarget, GWL_STYLE) and WD_SBS_VERT <> 0;
+        FSB.Ctl := ATarget;
+        FSB.Notify := GetParent(ATarget);
+        if FSB.Notify = 0 then Exit;
+      end;
+  else
+    Exit;
+  end;
+  // from here on the press belongs to the scroll bar, even a disabled one
+  Result := True;
+  FSB.Info := Default(TWDScrollBarInfo);
+  FSB.Info.cbSize := SizeOf(FSB.Info);
+  if not WD_GetScrollBarInfo(ATarget, FSB.Obj, FSB.Info) then Exit;
+  if FSB.Info.rgstate[0] and (WD_STATE_SYSTEM_UNAVAILABLE or WD_STATE_SYSTEM_INVISIBLE) <> 0 then
+    Exit;
+  FSB.SI := Default(TWDScrollInfo);
+  FSB.SI.cbSize := SizeOf(FSB.SI);
+  FSB.SI.fMask := WD_SIF_ALL;
+  if not WD_GetScrollInfo(ATarget, FSB.Bar, FSB.SI) then Exit;
+  FSB.Part := ScrollPartAt(X, Y);
+  if FSB.Vert then FSB.StartA := Y else FSB.StartA := X;
+  FSB.LastPos := FSB.SI.nPos;
+  FSB.Active := True;
+  if FSB.Part <> WD_SB_THUMBTRACK then begin
+    ScrollSend(FSB.Part, 0);
+    FSB.NextRepeat := GetTickCount64 + 400;   // first auto-repeat delay
+  end;
+end;
+
+procedure TWDWinHiddenSource.ScrollDrag;
+var
+  A, Len, Btn, ThumbLen, Track, NewTop, Range, Pos: Integer;
+begin
+  if (FSB.Part <> WD_SB_THUMBTRACK) or not IsWindow(FSB.Wnd) then Exit;
+  with FSB.Info do begin
+    if FSB.Vert then begin
+      A := FPtrY;
+      Len := rcScrollBar.Bottom - rcScrollBar.Top;
+    end else begin
+      A := FPtrX;
+      Len := rcScrollBar.Right - rcScrollBar.Left;
+    end;
+    Btn := dxyLineButton;
+    ThumbLen := xyThumbBottom - xyThumbTop;
+    Track := Len - 2 * Btn - ThumbLen;
+    if Track <= 0 then Exit;
+    NewTop := EnsureRangeInt(xyThumbTop + (A - FSB.StartA), Btn, Btn + Track);
+  end;
+  // same mapping as Windows: the thumb covers nMax - nMin - (nPage - 1)
+  Range := FSB.SI.nMax - FSB.SI.nMin - Max(Integer(FSB.SI.nPage) - 1, 0);
+  if Range < 0 then Range := 0;
+  Pos := FSB.SI.nMin + MulDiv(NewTop - Btn, Range, Track);
+  if Pos = FSB.LastPos then Exit;
+  FSB.LastPos := Pos;
+  ScrollSend(WD_SB_THUMBTRACK, Pos);
+end;
+
+procedure TWDWinHiddenSource.ScrollRepeat;
+begin
+  if not FSB.Active or (FSB.Part = WD_SB_THUMBTRACK) then Exit;
+  if GetTickCount64 < FSB.NextRepeat then Exit;
+  if not IsWindow(FSB.Wnd) then begin
+    FSB.Active := False;
+    Exit;
+  end;
+  // the thumb moved: a page repeat stops when it reaches the pointer
+  FSB.Info.cbSize := SizeOf(FSB.Info);
+  if not WD_GetScrollBarInfo(FSB.Wnd, FSB.Obj, FSB.Info) then Exit;
+  if ScrollPartAt(FPtrX, FPtrY) = FSB.Part then
+    ScrollSend(FSB.Part, 0);
+  FSB.NextRepeat := GetTickCount64 + 50;
+end;
+
+procedure TWDWinHiddenSource.ScrollUp;
+begin
+  if not FSB.Active then Exit;
+  FSB.Active := False;
+  if not IsWindow(FSB.Wnd) then Exit;
+  if FSB.Part = WD_SB_THUMBTRACK then begin
+    if FSB.LastPos = FSB.SI.nPos then Exit;   // a click on the thumb: nothing
+    ScrollSend(WD_SB_THUMBPOSITION, FSB.LastPos);
+  end;
+  ScrollSend(WD_SB_ENDSCROLL, 0);
 end;
 
 function TWDWinHiddenSource.MouseKeys: WPARAM;
@@ -1551,6 +1728,10 @@ begin
     DoDrag;
     Exit;
   end;
+  if FSB.Active then begin
+    ScrollDrag;
+    Exit;
+  end;
   if FButtons <> 0 then begin
     if FNCDown then Exit;
     Target := FMouseTarget;
@@ -1642,8 +1823,14 @@ begin
       end;
       Activate(Top);
       Hit := HitTest(Target, FPtrX, FPtrY);
-      if (Hit = WD_HTCAPTION) and (Target = Top) then
-        Hit := CaptionButtonAt(Top, FPtrX, FPtrY);
+      if Target = Top then
+        Hit := CaptionButtonAt(Top, FPtrX, FPtrY, Hit);
+      if (AButton = 1) and ScrollBarDown(Target, Hit, FPtrX, FPtrY) then begin
+        FButtons := FButtons or Bit;
+        FNCDown := True;
+        FNCTarget := 0;
+        Exit;
+      end;
       if (Hit = WD_HTMENU) and (AButton = 1) and (Target = Top) then begin
         FButtons := FButtons or Bit;
         FNCDown := True;
@@ -1741,6 +1928,11 @@ begin
   // release
   if FButtons and Bit = 0 then Exit;
   FButtons := FButtons and not Bit;
+  if FSB.Active then begin
+    if AButton = 1 then ScrollUp;
+    if FButtons = 0 then FNCDown := False;
+    Exit;
+  end;
   if FDragWnd <> 0 then begin
     if AButton = 1 then FDragWnd := 0;
     if FButtons = 0 then FNCDown := False;
@@ -1750,7 +1942,7 @@ begin
     if (AButton = 1) and IsWindow(FPendingNC) then begin
       Target := FPendingNC;
       Hit := HitTest(Target, FPtrX, FPtrY);
-      if Hit = WD_HTCAPTION then Hit := CaptionButtonAt(Target, FPtrX, FPtrY);
+      Hit := CaptionButtonAt(Target, FPtrX, FPtrY, Hit);
       if Hit = FPendingHit then
         case Hit of
           WD_HTCLOSE: PostMessageW(FPendingNC, WM_SYSCOMMAND, SC_CLOSE, 0);
@@ -1809,6 +2001,7 @@ begin
   for i := 1 to 9 do
     if FButtons and (1 shl i) <> 0 then InjectButton(i, False);
   FButtons := 0;
+  if FSB.Active then ScrollUp;
   FDragWnd := 0;
   FPendingNC := 0;
   FNCDown := False;
