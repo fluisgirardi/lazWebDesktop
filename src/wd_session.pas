@@ -152,6 +152,9 @@ type
     Backend: TWDBackendKind;           // bkAuto = the platform's default
     XServerCommand, XServerArgs: String; // Xvfb backend
     DisplayBase: Integer;                // Xvfb backend
+    RdpServer: String;                   // Terminal Services backend
+    RdpPort: Integer;
+    RdpLogoffOnClose: Boolean;
     IsolateSessions: Boolean;          // own environment/runtime/D-Bus
     UserHomeBase: String;              // '' = the process's real HOME
     MaxFPS, CompressionLevel: Integer;
@@ -255,7 +258,18 @@ begin
   Opts.DisplayBase := AManager.DisplayBase;
   Opts.XServerCommand := AManager.XServerCommand;
   Opts.XServerArgs := AManager.XServerArgs;
+  Opts.RdpServer := AManager.RdpServer;
+  Opts.RdpPort := AManager.RdpPort;
+  Opts.RdpLogoffOnClose := AManager.RdpLogoffOnClose;
   FDisplay.ApplyOptions(Opts);
+  FDisplay.OnLog := @CaptureLog;
+  FDisplay.SessionCommand := FCommand;
+  // OS account (Terminal Services backend); the password is only needed to
+  // log the session on: the host wipes its copy, the session keeps none
+  FDisplay.SystemUser := AAuth.SystemUser;
+  FDisplay.SystemDomain := AAuth.SystemDomain;
+  FDisplay.SystemPassword := AAuth.SystemPassword;
+  WDWipeString(FAuth.SystemPassword);
   if not FFixedSize and (AManager.ResolutionMode = rmClientDynamic) then begin
     // framebuffer at the maximum size so it can grow later
     FDisplay.MaxWidth := AManager.MaxWidth;
@@ -299,16 +313,23 @@ procedure TWDSession.RunStart;
 var
   i: Integer;
 begin
-  // TODO (real multi-user): when FAuth.SystemUser <> '', start Xvfb and the
-  // session with that OS user's credentials (setuid/PAM/systemd-run).
+  // TODO (real multi-user on Linux/hidden desktops): when FAuth.SystemUser
+  // <> '', start the session with that OS user's credentials. The Terminal
+  // Services backend already runs the session as SystemUser.
   if not FDisplay.Start then begin
     FFailReason := 'Falha ao iniciar o display virtual: ' + FDisplay.LastError;
     FManager.Log(FFailReason);
   end
-  else if not FDisplay.SupportsResize then
-    // fixed-size screen (real monitor): report its real size
+  else begin
+    // report the real size: fixed screens (real monitor) have their own,
+    // and hosts may adjust the requested one (RDP: even width)
     FDisplay.CurrentSize(FWidth, FHeight);
-  if (FFailReason = '') and (FCommand <> '') then begin
+    // hosts that started the main program themselves
+    FMainApp := FDisplay.MainProcess;
+    if (FMainApp <> nil) and (FDisplay.LastError <> '') then
+      FManager.Log('AVISO: ' + FDisplay.LastError);
+  end;
+  if (FFailReason = '') and (FMainApp = nil) and (FCommand <> '') then begin
     FMainApp := FDisplay.LaunchApp(FCommand);
     if FMainApp = nil then begin
       FFailReason := FDisplay.LastError;
@@ -540,6 +561,7 @@ begin
   XServerCommand := 'Xvfb';
   XServerArgs := '-nolisten tcp -noreset';
   DisplayBase := 100;
+  RdpLogoffOnClose := True;
   ResolutionMode := rmClientDynamic;
   MaxWidth := 3840;
   MaxHeight := 2160;
@@ -825,7 +847,8 @@ begin
           ssRunning:
             if not S.Display.Running then begin
               S.FLogoutOnClose := True;
-              ToClose.AddObject('O servidor X da sessao terminou', S);
+              ToClose.AddObject('O display da sessao terminou (' +
+                S.Display.DisplayName + ')', S);
             end
             else if CloseOnAppExit and S.MainAppExited(Code) then begin
               // only the main program counts: apps opened later (via

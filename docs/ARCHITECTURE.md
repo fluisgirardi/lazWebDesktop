@@ -54,6 +54,9 @@ and mouse go the other way and are injected with XTEST.
 | `wd_capture_win.pas` | **Windows** | `TWDWinConsoleSource` (BitBlt + SendInput), `TWDWinHiddenSource` (PrintWindow compositor + posted input, see WINDOWS_PORT "M2/M3 — what was done") |
 | `wd_winapi.pas` | **Windows** | Win32 declarations for the two above |
 | `wd_dxgi.pas` | **Windows** | DXGI Desktop Duplication capture for the console backend (falls back to GDI) |
+| `wd_tshost.pas` | **Windows** | `TWDTSHost` (bkWinTerminalServices): a real RDS session per user as their Windows account, programs via the Task Scheduler, logoff/stale cleanup; `TWDTSSource` (PrintWindow of the RDP client, keys as scan codes) — see WINDOWS_PORT "M5" |
+| `wd_rdpclient.pas` | **Windows** | `TWDRdpClient`: the mstscax ActiveX control on its own STA thread, hand-written OLE container, cloaked host window |
+| `wd_winauth.pas` | portable (stub off Windows) | `TWDWindowsAuthenticator`: login with Windows accounts (`LogonUserW`), fills `SystemUser/SystemDomain/SystemPassword` |
 | `wd_xtest.pas`, `wd_xrandr.pas` | **X11** | Minimal bindings |
 | `wd_clientfiles.inc` | generated | `client/*` embedded as byte arrays (`tools/gen_client_inc.sh`, uses FPC's `data2inc`) |
 | `wd_register.pas` | portable | IDE registration |

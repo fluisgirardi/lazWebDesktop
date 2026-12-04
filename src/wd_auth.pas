@@ -31,7 +31,12 @@ type
     Width, Height: Integer;
     SessionCommand: String;
     HomeDir: String;      // HOME for the session's apps ('' = UserHomeBase/<user>)
-    SystemUser: String;   // reserved: run the session as another OS user
+    { OS account the session runs as. Used by bkWinTerminalServices (filled
+      by TWDWindowsAuthenticator); the password is kept only in memory,
+      while the login token is valid, to log the session on. }
+    SystemUser: String;
+    SystemDomain: String;
+    SystemPassword: String;
   end;
 
   { TWDCustomAuthenticator }
@@ -146,7 +151,18 @@ type
   TWDTokenEntry = class
     Info: TWDAuthInfo;
     Expires: QWord; // GetTickCount64
+    destructor Destroy; override;
   end;
+
+destructor TWDTokenEntry.Destroy;
+begin
+  // don't leave a Windows password behind in freed memory
+  if Info.SystemPassword <> '' then begin
+    UniqueString(Info.SystemPassword);
+    FillChar(Info.SystemPassword[1], Length(Info.SystemPassword), 0);
+  end;
+  inherited Destroy;
+end;
 
 { TWDCustomAuthenticator }
 

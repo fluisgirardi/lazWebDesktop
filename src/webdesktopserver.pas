@@ -92,6 +92,9 @@ type
     FMaxFPS, FCompressionLevel: Integer;
     FSessionCommand, FXServerCommand, FXServerArgs: String;
     FDisplayBase: Integer;
+    FRdpServer: String;
+    FRdpPort: Integer;
+    FRdpLogoffOnClose: Boolean;
     FBackend: TWDBackendKind;
     FIsolateSessions: Boolean;
     FResolutionMode: TWDResolutionMode;
@@ -188,6 +191,14 @@ type
     property XServerCommand: String read FXServerCommand write FXServerCommand;
     property XServerArgs: String read FXServerArgs write FXServerArgs;
     property DisplayBase: Integer read FDisplayBase write FDisplayBase default 100;
+    { Terminal Services backend only (bkWinTerminalServices): RDP host the
+      sessions log on to ('' = 127.0.0.2, this machine), its port (0 =
+      3389), and whether the Windows session is logged off when the web
+      session ends (False = only disconnected; the user's next login
+      resumes it). }
+    property RdpServer: String read FRdpServer write FRdpServer;
+    property RdpPort: Integer read FRdpPort write FRdpPort default 0;
+    property RdpLogoffOnClose: Boolean read FRdpLogoffOnClose write FRdpLogoffOnClose default True;
     { Each session gets a clean environment and its own XDG_RUNTIME_DIR and
       D-Bus: apps of one session don't "leak" onto another session's desktop. }
     property IsolateSessions: Boolean read FIsolateSessions write FIsolateSessions default True;
@@ -388,6 +399,7 @@ begin
   FXServerCommand := 'Xvfb';
   FXServerArgs := '-nolisten tcp -noreset';
   FDisplayBase := 100;
+  FRdpLogoffOnClose := True;
   FIsolateSessions := True;
   FResolutionMode := rmClientDynamic;
   FMaxWidth := 3840;
@@ -524,6 +536,9 @@ begin
     XServerCommand := FXServerCommand;
     XServerArgs := FXServerArgs;
     DisplayBase := FDisplayBase;
+    RdpServer := FRdpServer;
+    RdpPort := FRdpPort;
+    RdpLogoffOnClose := FRdpLogoffOnClose;
     Backend := FBackend;
     IsolateSessions := FIsolateSessions;
     ResolutionMode := FResolutionMode;

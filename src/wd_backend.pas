@@ -15,6 +15,10 @@ unit wd_backend;
                          (wd_windesktop + wd_capture_win)
     bkWinHiddenDesktop - Windows: one CreateDesktop desktop per session
                          (wd_windesktop + wd_capture_win)
+    bkWinTerminalServices - Windows: one real Terminal Services (RDP)
+                         session per user, through an RDP client embedded
+                         in the server (wd_tshost + wd_rdpclient); needs the
+                         user's Windows credentials (SystemUser/Password)
     bkAuto             - the default backend of the platform
   See docs/WINDOWS_PORT.md. }
 
@@ -28,7 +32,8 @@ uses
 type
   TWDLogProc = procedure(const Msg: String) of object;
 
-  TWDBackendKind = (bkAuto, bkXvfb, bkWinConsole, bkWinHiddenDesktop);
+  TWDBackendKind = (bkAuto, bkXvfb, bkWinConsole, bkWinHiddenDesktop,
+    bkWinTerminalServices);
 
   { A process started inside a session (owned by its host). }
   TWDSessionProcess = class
@@ -85,6 +90,10 @@ type
     Depth: Integer;               // Xvfb colour depth
     DisplayBase: Integer;         // first X display number tried
     XServerCommand, XServerArgs: String;
+    // Terminal Services backend
+    RdpServer: String;            // '' = 127.0.0.2 (this machine)
+    RdpPort: Integer;             // 0 = 3389
+    RdpLogoffOnClose: Boolean;    // log the Windows session off when it ends
   end;
 
   { One session's screen and the processes running on it. }
@@ -96,6 +105,10 @@ type
     FHomeDir: String;
     FExtraEnv: TStringList;
     FLastError: String;
+    FSessionCommand: String;
+    FSystemUser, FSystemDomain, FSystemPassword: String;
+    FOnLog: TWDLogProc;
+    procedure Log(const S: String);
   public
     constructor Create; virtual;
     destructor Destroy; override;
@@ -111,6 +124,10 @@ type
       AExtraEnv: TStrings = nil): TWDSessionProcess; virtual; abstract;
     { True if at least one launched process is still running. }
     function AnyAppRunning: Boolean; virtual; abstract;
+    { Hosts that start the session's main program themselves (from
+      SessionCommand, set before Start) return it here after Start; the
+      session then uses it instead of LaunchApp(SessionCommand). Default nil. }
+    function MainProcess: TWDSessionProcess; virtual;
     { Changes the resolution up to MaxWidth x MaxHeight. Thread-safe.
       Default: not supported. }
     function Resize(AWidth, AHeight: Integer): Boolean; virtual;
@@ -139,6 +156,16 @@ type
     { Extra variables (NAME=value) for all apps of this session. }
     property ExtraEnv: TStringList read FExtraEnv;
     property LastError: String read FLastError;
+    { The session's main program. Set before Start; only hosts with a
+      MainProcess use it. }
+    property SessionCommand: String read FSessionCommand write FSessionCommand;
+    { OS account the session runs as. Only bkWinTerminalServices uses it
+      (required there); the password is wiped once the session started. }
+    property SystemUser: String read FSystemUser write FSystemUser;
+    property SystemDomain: String read FSystemDomain write FSystemDomain;
+    property SystemPassword: String read FSystemPassword write FSystemPassword;
+    { Log of the host's own events (any thread). }
+    property OnLog: TWDLogProc read FOnLog write FOnLog;
   end;
 
   TWDDesktopHostClass = class of TWDDesktopHost;
@@ -148,6 +175,8 @@ function WDResolveBackend(AKind: TWDBackendKind): TWDBackendKind;
 { Host class for a backend, nil if it doesn't exist on this platform. }
 function WDDesktopHostClass(AKind: TWDBackendKind): TWDDesktopHostClass;
 function WDBackendName(AKind: TWDBackendKind): String;
+{ Overwrites the string's memory (unique copy) and empties it. }
+procedure WDWipeString(var S: String);
 
 implementation
 
@@ -157,12 +186,21 @@ uses
 {$ENDIF}
 {$IFDEF WINDOWS}
 uses
-  wd_windesktop;
+  wd_windesktop, wd_tshost;
 {$ENDIF}
 
 const
   BackendNames: array[TWDBackendKind] of String =
-    ('auto', 'xvfb', 'win-console', 'win-hidden-desktop');
+    ('auto', 'xvfb', 'win-console', 'win-hidden-desktop', 'win-ts');
+
+procedure WDWipeString(var S: String);
+begin
+  if S <> '' then begin
+    UniqueString(S);
+    FillChar(S[1], Length(S), 0);
+  end;
+  S := '';
+end;
 
 function WDResolveBackend(AKind: TWDBackendKind): TWDBackendKind;
 begin
@@ -185,6 +223,7 @@ begin
   case WDResolveBackend(AKind) of
     bkWinConsole: Result := TWDWinConsoleHost;
     bkWinHiddenDesktop: Result := TWDWinHiddenHost;
+    bkWinTerminalServices: Result := TWDTSHost;
   end;
   {$ENDIF}
 end;
@@ -224,8 +263,19 @@ end;
 
 destructor TWDDesktopHost.Destroy;
 begin
+  WDWipeString(FSystemPassword);
   FExtraEnv.Free;
   inherited Destroy;
+end;
+
+procedure TWDDesktopHost.Log(const S: String);
+begin
+  if Assigned(FOnLog) then FOnLog(S);
+end;
+
+function TWDDesktopHost.MainProcess: TWDSessionProcess;
+begin
+  Result := nil;
 end;
 
 procedure TWDDesktopHost.ApplyOptions(const AOptions: TWDHostOptions);

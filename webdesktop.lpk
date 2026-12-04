@@ -115,6 +115,20 @@
         <UnitName Value="wd_capture_win"/>
       </Item>
       <Item>
+        <Filename Value="src/wd_rdpclient.pas"/>
+        <AddToUsesPkgSection Value="False"/>
+        <UnitName Value="wd_rdpclient"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_tshost.pas"/>
+        <AddToUsesPkgSection Value="False"/>
+        <UnitName Value="wd_tshost"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_winauth.pas"/>
+        <UnitName Value="wd_winauth"/>
+      </Item>
+      <Item>
         <Filename Value="src/wd_clientfiles.inc"/>
         <Type Value="Include"/>
       </Item>

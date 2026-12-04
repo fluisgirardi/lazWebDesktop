@@ -11,7 +11,7 @@ the X server, not the toolkit.
 
 - Runtime: `Xvfb`, `libXtst`, `libXfixes`, `libXrandr`, `libzstd` (Linux x86_64).
 - Lazarus packages: `syWebSocket`, `laz_synapse`, `FCL`.
-- Windows 10/11 (x86_64): two backends (`Backend` property), see
+- Windows 10/11 / Server (x86_64): three backends (`Backend` property), see
   [Windows](#windows) below and [`docs/WINDOWS_PORT.md`](docs/WINDOWS_PORT.md).
   Needs `libzstd.dll` (64-bit, from the zstd releases) next to the
   executable or on `PATH`.
@@ -33,6 +33,9 @@ the X server, not the toolkit.
 | `src/wd_windesktop.pas` | Windows hosts: hidden desktop / real desktop, processes in a job object, environment |
 | `src/wd_capture_win.pas` | Windows frame sources: window compositor (`PrintWindow`) + posted input; real screen (DXGI or `BitBlt`) + `SendInput` |
 | `src/wd_dxgi.pas` | DXGI Desktop Duplication capture (hand-written D3D11/DXGI COM declarations) for the console backend |
+| `src/wd_tshost.pas` | Terminal Services backend: host (RDP session as the user's Windows account, programs via the Task Scheduler, logoff, stale cleanup) and frame source |
+| `src/wd_rdpclient.pas` | Embedded RDP client: the `mstscax` ActiveX control on its own STA thread (hand-written OLE container) |
+| `src/wd_winauth.pas` | `TWDWindowsAuthenticator`: login with Windows accounts (`LogonUserW`) |
 | `src/wd_winapi.pas` | Win32 declarations used by the two units above |
 | `src/wd_protocol.pas` | protocol v1 (documented in the unit header) |
 | `src/wd_simd.pas` | XOR/sum/R↔B swap with SSE2/AVX2 (derived from `cross_simd.pas`) |
@@ -109,7 +112,8 @@ What each session gets of its own:
 
 Limitation: all processes still run as the **same OS user** — a user who opens
 a terminal can read the other users' files. Permission isolation requires
-running the session as a different OS user (`SystemUser`, TODO).
+running the session as a different OS user (`SystemUser`; done only by the
+Windows Terminal Services backend, TODO elsewhere).
 
 **Program exit = logout.** With `CloseSessionOnAppExit` (default `True`), when
 the main program (`SessionCommand`) exits, the whole session is shut down (the
@@ -169,6 +173,7 @@ Windows, `bkXvfb` on Linux):
 |---|---|---|
 | `bkWinHiddenDesktop` (default) | One hidden desktop (`CreateDesktop`) per session, in the server's window station. The image is composed window by window with `PrintWindow`; input is posted to the windows as messages. Resolution free (follows the browser like on Linux). | See below. |
 | `bkWinConsole` | Streams the **real** desktop of the logged-in user (all monitors, `SendInput`). Captured with DXGI Desktop Duplication (only what changed is copied; falls back to GDI `BitBlt` where DXGI is unavailable; `WEBDESKTOP_CAPTURE=gdi` forces GDI). Full fidelity. | Only **one** session (use `SessionPolicy = spShared`; a second session is refused). Resolution = the monitors. No UAC/lock screen. Elevated windows ignore input unless the server is elevated. |
+| `bkWinTerminalServices` | One **real Windows session per user** (Remote Desktop Services), logged on with the user's **own Windows account** through an RDP client embedded in the server (the `mstscax` ActiveX control, no external program). Real desktop, permissions and profile; resolution follows the browser. See [Terminal Services](#terminal-services-bkwinterminalservices). | Needs the Windows password at login (`TWDWindowsAuthenticator`), Remote Desktop enabled, and a server running elevated to start `SessionCommand`. Windows Server without the RD Session Host role: 2 sessions at once (counting the console). |
 
 `SessionCommand` runs **without a shell** (`CreateProcessW`); for shell syntax
 use `cmd.exe /c ...`. On Windows 11 `cmd.exe` opens in Windows Terminal,
@@ -218,6 +223,61 @@ Hidden desktop limits (it is not a real screen):
 The server should run as a normal program of a logged-in user (for a
 machine without anyone logged in: autologon). As a Windows service
 (session 0) it is untested.
+
+### Terminal Services (`bkWinTerminalServices`)
+
+Each web user gets a real Windows session (like an RDP user), as their own
+Windows account — real isolation, unlike the other Windows backends:
+
+```pascal
+WinUsers := TWDWindowsAuthenticator.Create(Self);   // unit wd_winauth
+WinUsers.AllowedGroup := 'Remote Desktop Users';    // optional
+WD.Authenticator := WinUsers;
+WD.Backend := bkWinTerminalServices;
+WD.SessionCommand := '';            // '' = the user's full Windows desktop
+WD.Active := True;
+```
+
+Console demo: `WD_BACKEND=win-ts WD_AUTH=windows webdesktopconsole`
+(`WD_AUTH_GROUP`, `WD_RDP_SERVER`, `WD_RDP_LOGOFF=0`).
+
+- **Login**: `TWDWindowsAuthenticator` checks user/password with Windows
+  (`user`, `DOMAIN\user` or `user@domain`; `DefaultDomain`). The web user
+  name becomes the account's canonical name, `UserId` its SID, `IsAdmin`
+  = member of `AdminGroup` (default `Administrators`). The password is kept
+  only in memory, in the login token, to log the RDP session on (also
+  after an idle session was closed); it is wiped when the token goes away.
+- **Machine setup**: Remote Desktop enabled (`fDenyTSConnections=0`), the
+  users allowed to log on remotely (Administrators or Remote Desktop
+  Users). The server connects to `RdpServer` (default `127.0.0.2`: this
+  machine; `127.0.0.1` is refused by the RDP client) with NLA; certificate
+  warnings are skipped.
+- **Program**: without `SessionCommand` the user gets the whole Windows
+  desktop; signing out of Windows ends the web session (logout). With a
+  `SessionCommand`, it is started inside the user's session through the
+  Task Scheduler (`schtasks`, interactive token) — Windows Server without
+  the RD Session Host role ignores the RDP "initial program" — and, as on
+  the other backends, when it exits the session ends (logout). This needs
+  the server to run **elevated** (Administrator) and a local `RdpServer`.
+  The explorer shell runs too. `LaunchInSession` works the same way.
+  `WEBDESKTOP_*` variables, `IsolateSessions` and `HomeDir` don't apply
+  (real Windows profile).
+- **End**: the Windows session is logged off (`RdpLogoffOnClose`, default
+  `True`) or only disconnected (the user's next login resumes it). If the
+  server dies, the next `Activate` logs off the sessions it left.
+- **Resolution**: follows the browser (display control channel; the width
+  is rounded to even, 200..8192).
+- **Keyboard**: keys are sent as scan codes and the session uses the
+  server's keyboard layout; characters are mapped to that layout (Shift and
+  AltGr are added/removed as needed). Characters that layout can't type
+  (e.g. `ç` on a US layout) are dropped and logged: the RDP control has no
+  Unicode input.
+- **Limits**: one Windows session per Windows account (two web sessions
+  of the same account share it). Without the RD Session Host role (and its
+  licences) Windows Server allows 2 sessions at once, counting the console:
+  a login over the limit fails with a clear message. No clipboard, audio or
+  drive redirection (turned off). Mouse clicks while only a modifier is
+  held (Shift+click, Ctrl+click) are not verified.
 
 ## Performance diagnostics
 

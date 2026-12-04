@@ -2,7 +2,8 @@
 
 Status: **M0 (backend abstraction) done and tested on Linux; M1 (portable
 core on Win64) and M2/M3 (Windows backends) done and tested in the Windows
-VM on 2026-11-30; M4/M5 to do** (plan written 2026-11-29 on the Linux box;
+VM on 2026-11-30; M5 (Terminal Services backend) done on Windows Server
+2022 on 2026-12-02; M4 to do** (plan written 2026-11-29 on the Linux box;
 base commit `272e971`). This document is the brief for whoever continues the work inside
 a Windows VM. Read `docs/ARCHITECTURE.md` first: it explains how the Linux
 version works and which decisions must not be undone.
@@ -465,10 +466,90 @@ there (master LCL vs service, IPC now?, kiosk vs multi-window). On Windows the
 relaunched exe simply gets the session's `lpDesktop`; the session app should
 size its main form to the session and exit = logout.
 
-### M5 — RDS backend (Windows Server, future)
-Real sessions via loopback RDP logon per Windows account, an agent process in
-each session doing M2-style capture/`SendInput`, master↔agent over a named
-pipe. Only if the user needs full fidelity on Windows Server.
+### M5 — RDS backend (`bkWinTerminalServices`) — DONE (2026-12-02)
+
+Done on Windows Server 2022 (no RD Session Host role, admin mode), FPC
+3.2.3 fixes at `C:\fpcupdeluxe\ffix_lfix`. Decisions taken with the user:
+**embedded RDP client** (not loopback RDP + agent), **web login = Windows
+account** (`TWDWindowsAuthenticator`, no stored passwords).
+
+Design (units `wd_rdpclient`, `wd_tshost`, `wd_winauth`):
+- The server hosts the RDP ActiveX control (`MsRdpClient11/10/9
+  NotSafeForScripting`, mstscax.dll) per session on its own STA thread,
+  with a hand-written OLE container (client site, in-place site/frame,
+  `IMsTscAxEvents` sink as an `IDispatch` with the event IID). Properties
+  through late binding; `IMsTscNonScriptable.ClearTextPassword` and
+  `IMsRdpClientNonScriptable.SendKeys` through hand-declared vtables.
+  Connects to `127.0.0.2` (127.0.0.1 = "the console", refused) with
+  `AuthenticationLevel=0` (no certificate dialog) and CredSSP.
+- Image: `PrintWindow(host, dc, 0)`: the control paints its back buffer,
+  ~0 ms at 1024x700. Cursor: `WM_SETCURSOR` sent to the control's input
+  window (`IHWindowClass`) on its own thread, then `GetCursor`.
+- Mouse: messages posted to `IHWindowClass` (client coords; wheel in
+  screen coords, the host is at 0,0).
+- Resize: `UpdateSessionDisplaySettings` (even width, 200..8192).
+- `SessionCommand`/`LaunchApp`: a Task Scheduler task with the user's
+  interactive token (XML + `schtasks.exe /Create /XML`, `/Run`, `/Delete`),
+  then the new process of that name in the user's WTS session is opened
+  and watched (main app exit = logout).
+- `Stop`: `WTSLogoffSession` (or only disconnect with
+  `RdpLogoffOnClose=False`). State file `%LOCALAPPDATA%\webdesktop\rdp\
+  <pid>-<n>.session`; `CleanupStale` logs off disconnected sessions of
+  dead servers.
+- `TWDDesktopHost` gained `SessionCommand`, `MainProcess`,
+  `SystemUser/SystemDomain/SystemPassword`, `OnLog`; `TWDAuthInfo` gained
+  `SystemDomain/SystemPassword` (wiped by the session once handed to the
+  host, and by the token store when the token goes away).
+
+Lessons (all measured, keep them):
+- Host window: on a `CreateDesktop` desktop `Connect` fails with
+  E_OUTOFMEMORY; a hidden (no `WS_VISIBLE`) window connects but paints
+  black; off-screen paints only later. **DWM-cloaked** (`DWMWA_CLOAK`) or
+  layered alpha 0 render at once: both are used (+ `WS_EX_TRANSPARENT`,
+  `WS_EX_NOACTIVATE`), so the window is never seen or clicked.
+- Windows Server without the RDSH role **ignores the client's initial
+  program** (`SecuredSettings3.StartProgram`), also with
+  `TSAppAllowList\fDisabledAllowList=1` (tried and reverted): hence the
+  Task Scheduler.
+- The Task Scheduler **COM API fails inside the server process** with
+  ERROR_NONE_MAPPED for the account (name, DOMAIN\name and SID alike),
+  while the identical calls work in a separate process, also from a
+  thread and with mstscax loaded: hence `schtasks.exe`. Root cause not
+  found (live RDP connection/CredSSP in the process?).
+- FPC late binding: property writes through a chain
+  (`Def.Principal.UserId := x`) don't reach the object: always via a
+  variable. Char literals ('\') are not automatable: `WideString('\')`.
+- Keyboard: posted `WM_KEYDOWN` with the scan code in lParam reaches the
+  server, but **modifiers don't**: the control keeps its own modifier
+  state (posted Shift/Ctrl, also with `SetKeyboardState` on its thread,
+  work only at random). `SendKeys` re-syncs the modifiers before every
+  call (Shift and O in separate calls = "o", in one call = "O") and drops
+  some scan codes (`=` $0D). Final: plain keys as key messages sent
+  synchronously on the RDP thread; with a modifier held, `SendKeys` with
+  the held modifiers + the key in one call. No Unicode path works
+  (`WM_CHAR`, `WM_UNICHAR`, `VK_PACKET`): characters missing from the
+  server's layout are dropped.
+- `OnLogonError -5` (LOGON_MSG_BUMP_OPTIONS) = connection limit: the
+  server shows "pick a user to disconnect" and drops the connection after
+  ~30 s; now reported at once. In admin mode the limit was the console + 1.
+- The Claude browser pane's synthetic keys carry no modifiers and skip
+  some keys (`equal`): test keyboard input with JS `KeyboardEvent`s on
+  the canvas instead.
+
+Verified (browser pane + console demo, `WD_BACKEND=win-ts WD_AUTH=windows`):
+login with a Windows account (wrong password/unknown user 401, name
+normalised), full desktop, clicks (Start menu), typing incl. Shift
+symbols, `@` without the browser's Shift, Ctrl+A, Alt+F (menu), bursts of
+keys, cursor shape changes (arrow / I-beam), resize 1024x768 → 900x640,
+`SessionCommand=notepad.exe` started in the user's session and closing it
+= logout + Windows logoff, second account over the limit refused with a
+clear message (first unaffected), graceful stop = logoff, server killed →
+next start logs off the orphan. **Not verified**: domain accounts, a
+remote `RdpServer`, the RD Session Host role (StartProgram, more
+sessions), `RdpLogoffOnClose=False` resume, Shift/Ctrl+click, keyboard
+layouts other than US, running as a service, the Linux build after these
+changes (portable units changed: `wd_backend`, `wd_auth`, `wd_session`,
+`webdesktopserver`; `wd_winauth` has a non-Windows stub).
 
 ---
 

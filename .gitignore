@@ -10,3 +10,4 @@ demo/*.exe
 tests/winapp/*.exe
 tests/winapp/*.res
 tests/winapp/*.lps
+tests/*.local.ini

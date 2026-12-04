@@ -10,7 +10,14 @@ program webdesktopconsole;
                        (default "admin:admin:1000:admin,ana:ana:1001,bruno:bruno:1002")
              WD_HOMES  base directory for per-user HOMEs ('' = real HOME)
              WD_RESMODE fixed | login | dynamic (default dynamic)
-             WD_BACKEND auto | xvfb | win-console | win-hidden-desktop
+             WD_BACKEND auto | xvfb | win-console | win-hidden-desktop | win-ts
+                        (win-ts: real RDP sessions; without a command the
+                        user gets the full Windows desktop)
+             WD_AUTH    users (default: WD_USERS) | windows (Windows
+                        accounts, TWDWindowsAuthenticator; needed by win-ts)
+             WD_AUTH_GROUP  only members of this Windows group may log in
+             WD_RDP_SERVER  RDP host for win-ts (default 127.0.0.2)
+             WD_RDP_LOGOFF=0  only disconnect the Windows session at the end
              WD_POLICY  shared | peruser | perconnection (default peruser;
                         win-console needs shared)
              WD_FPS     frames per second (default 20)
@@ -21,7 +28,7 @@ program webdesktopconsole;
 uses
   {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
   {$IFDEF WINDOWS}Windows,{$ENDIF}
-  Classes, SysUtils, WebDesktopServer, wd_auth, wd_session, wd_backend;
+  Classes, SysUtils, WebDesktopServer, wd_auth, wd_winauth, wd_session, wd_backend;
 
 type
   THandlers = class
@@ -69,6 +76,7 @@ const
 var
   WD: TWebDesktopServer;
   Users: TWDUserListAuthenticator;
+  WinUsers: TWDWindowsAuthenticator;
   H: THandlers;
   Secs: Integer;
   UserList: String;
@@ -105,9 +113,15 @@ begin
     Users.AddUser(Parts[0], TWDUserListAuthenticator.HashPassword(Parts[1]), Admin, Uid);
   end;
 
+  WinUsers := nil;
   WD := TWebDesktopServer.Create(nil);
   try
-    WD.Authenticator := Users;
+    if GetEnvironmentVariable('WD_AUTH') = 'windows' then begin
+      WinUsers := TWDWindowsAuthenticator.Create(nil);
+      WinUsers.AllowedGroup := GetEnvironmentVariable('WD_AUTH_GROUP');
+      WD.Authenticator := WinUsers;
+    end else
+      WD.Authenticator := Users;
     WD.OnLog := @H.Log;
     WD.Width := StrToIntDef(GetEnvironmentVariable('WD_W'), 1280);
     WD.Height := StrToIntDef(GetEnvironmentVariable('WD_H'), 720);
@@ -124,13 +138,18 @@ begin
       'xvfb': WD.Backend := bkXvfb;
       'win-console': WD.Backend := bkWinConsole;
       'win-hidden-desktop': WD.Backend := bkWinHiddenDesktop;
+      'win-ts': WD.Backend := bkWinTerminalServices;
     end;
+    WD.RdpServer := GetEnvironmentVariable('WD_RDP_SERVER');
+    WD.RdpLogoffOnClose := GetEnvironmentVariable('WD_RDP_LOGOFF') <> '0';
     case GetEnvironmentVariable('WD_POLICY') of
       'shared': WD.SessionPolicy := spShared;
       'perconnection': WD.SessionPolicy := spPerConnection;
     end;
     if ParamCount >= 1 then
       WD.SessionCommand := ParamStr(1)
+    else if WD.Backend = bkWinTerminalServices then
+      WD.SessionCommand := ''   // the user's whole Windows desktop
     else
       WD.SessionCommand := DEFAULT_COMMAND;
     Secs := StrToIntDef(ParamStr(2), 0);
@@ -145,6 +164,7 @@ begin
     CheckSynchronize(0);
   finally
     WD.Free;
+    WinUsers.Free;
     Users.Free;
     H.Free;
   end;
