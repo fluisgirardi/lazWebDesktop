@@ -191,10 +191,19 @@ folders ignore those variables. Also exported: `WEBDESKTOP_DESKTOP`,
 same OS user. Clipboard and global atoms are shared by all desktops.
 
 Hidden desktop limits (it is not a real screen):
-- Every window is printed through DWM every frame
-  (`PW_RENDERFULLCONTENT`): Windows 10/11 frames and GPU-drawn content
-  come out right (checked with the Windows 11 Notepad and its tabs). Without
-  a GPU (VMs) this is slow: tens of ms per large window per frame.
+- Capture per window: the content comes from the window's DWM surface
+  (`DwmGetDxSharedSurface`, < 1 ms), the Windows 10/11 frame from
+  `PrintWindow(PW_RENDERFULLCONTENT)` only when it may have changed.
+  Windows with DirectComposition content (WinUI/XAML islands, e.g. the
+  Windows 11 Notepad tabs) and windows without that surface are printed
+  through DWM every frame: correct, but tens of ms per window without a GPU.
+  `WEBDESKTOP_CAPTURE=printwindow` forces the slow way for every window.
+  `DwmGetDxSharedSurface` is undocumented: if a Windows update removes it,
+  the capture falls back to `PrintWindow` by itself.
+- Packaged apps are started by Windows' activation service, not by the
+  session: they **escape the session's job object** and keep running after
+  logout (on a desktop that no longer exists). Avoid them in sessions, or
+  close them from the app.
 - Packaged apps (Windows 11 Notepad, Calculator...): their launcher
   (`notepad.exe`) hands over to the real app and exits at once, so as
   `SessionCommand` it ends the session (logout); start them from a shell
@@ -285,10 +294,10 @@ Set the environment variable `WEBDESKTOP_STATS=<seconds>` in the server
 process: every capture thread then logs ticks/s, frames with changes/s, the
 average time of each stage (grab, XOR, zstd, send) and KB/s. Measured in a
 VirtualBox VM (Windows 11, no 3D acceleration), hidden desktop 1280x720:
-grab ~40 ms per frame with one 993x519 window, ~80 ms with the Windows 11
-Notepad filling the screen (~12 frames/s), everything else < 1 ms per
-frame — the window printing through DWM is the cost, and it is much
-lower with a real GPU. Console backend, 1920x966: grab ~3.3 ms
+grab ~5 ms per frame with an LCL app or conhost (was ~40 ms printing
+every window through DWM), ~50 ms with the Windows 11 Notepad open (DWM
+every frame, see above), everything else < 1 ms per frame; input to screen
+~26 ms on average at 20 fps. Console backend, 1920x966: grab ~3.3 ms
 with DXGI against ~37 ms with GDI. In Edge on the same VM the client
 spends ~6 ms per frame while a window is dragged and ~11 ms per full
 keyframe. `MaxFPS` (default 20) sets the input

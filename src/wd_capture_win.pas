@@ -104,12 +104,17 @@ type
     Wnd: HWND;
     Dib: TWDDib;
     Seen: Boolean;
+    Mode: Integer;     // 0 undecided, 1 shared surface + DWM frame, 2 all by PrintWindow(2)
+    LastFull: QWord;   // tick of the last PrintWindow(2) (0 = never)
+    LastDComp: QWord;  // tick of the last check for DirectComposition content
+    WasActive: Boolean;
   end;
 
   TWDWinHiddenSource = class(TWDFrameSource)
   private
     FHost: TWDWinHiddenHost;
     FDesk: HDESK;
+    FShared: TObject;       // TWDSharedSurfaceReader, nil = PrintWindow only
     FMyTid: DWORD;
     FCanvas: TWDDib;
     FW, FH: Integer;
@@ -808,7 +813,19 @@ begin
   end;
   FillChar(FKeyState, SizeOf(FKeyState), 0);
   FillChar(FApplied, SizeOf(FApplied), 0);
-  Log(Format('Captura do desktop oculto iniciada %dx%d', [FW, FH]));
+  // WEBDESKTOP_CAPTURE=printwindow: every window by PrintWindow(2) (compare)
+  if not SameText(SysUtils.GetEnvironmentVariable('WEBDESKTOP_CAPTURE'), 'printwindow') then begin
+    FShared := TWDSharedSurfaceReader.Create;
+    if not TWDSharedSurfaceReader(FShared).Available then begin
+      Log('Superficie compartilhada do DWM indisponivel (' +
+        TWDSharedSurfaceReader(FShared).LastError + '): usando PrintWindow');
+      FreeAndNil(FShared);
+    end;
+  end;
+  if FShared <> nil then
+    Log(Format('Captura do desktop oculto iniciada %dx%d (superficie do DWM + PrintWindow)', [FW, FH]))
+  else
+    Log(Format('Captura do desktop oculto iniciada %dx%d (PrintWindow)', [FW, FH]));
   AWidth := FW;
   AHeight := FH;
   Result := True;
@@ -822,6 +839,7 @@ begin
   AttachTo(0);
   for i := 0 to High(FCache) do DibFree(FCache[i].Dib);
   FCache := nil;
+  FreeAndNil(FShared);
   DibFree(FCanvas);
 end;
 
@@ -921,16 +939,109 @@ begin
   FCache[Result].Wnd := H;
 end;
 
-procedure TWDWinHiddenSource.PaintWindow(var E: TWDWinCacheEntry; H: HWND);
+const
+  WS_EX_NOREDIRECTIONBITMAP_ = $00200000;
+
+function DCompChildProc(H: HWND; LP: LPARAM): BOOL; stdcall;
 begin
-  { PW_RENDERFULLCONTENT every frame: DWM renders the window's surface, so
-    GPU-drawn parts (DirectX, WinUI such as the Windows 11 Notepad tabs,
-    Chromium) and the Windows 10/11 frame come out right. It is the slow
-    way without a GPU: measured in a VirtualBox VM, 38.7 ms for a 993x519
-    window against 2.6 ms for PrintWindow(0); the cheaper variants (flag 0,
-    and frame by DWM + client by flag 0) were tried and rejected by the
-    user: classic frame, and black GPU-drawn areas (Notepad tabs). }
-  WD_PrintWindow(H, E.Dib.DC, WD_PW_RENDERFULLCONTENT);
+  Result := True;
+  if IsWindowVisible(H) and
+     (GetWindowLong(H, GWL_EXSTYLE) and WS_EX_NOREDIRECTIONBITMAP_ <> 0) then begin
+    PBoolean(LP)^ := True;
+    Result := False;
+  end;
+end;
+
+{ True if part of the window is drawn by DirectComposition (XAML islands of
+  WinUI / Windows App SDK apps, e.g. the Windows 11 Notepad tab strip:
+  visible children with WS_EX_NOREDIRECTIONBITMAP). That content is not in
+  the window's redirection surface, so only PrintWindow(2) shows it. }
+function HasDCompContent(H: HWND): Boolean;
+begin
+  Result := GetWindowLong(H, GWL_EXSTYLE) and WS_EX_NOREDIRECTIONBITMAP_ <> 0;
+  if not Result then
+    EnumChildWindows(H, @DCompChildProc, LPARAM(@Result));
+end;
+
+procedure TWDWinHiddenSource.PaintWindow(var E: TWDWinCacheEntry; H: HWND);
+{ Per window, the cheapest way that gives the right image (measured in a
+  VirtualBox VM):
+    - window content from its DWM shared surface (DwmGetDxSharedSurface,
+      ~0.7 ms), every frame;
+    - the frame (title bar, borders, menu bar), which DWM draws itself and
+      is not in that surface, from PrintWindow(PW_RENDERFULLCONTENT)
+      (33-60 ms) only when it may have changed: new window, size,
+      activation, menu mode, a tracked scroll bar of the window itself, or
+      once a second; windows without a frame (menus, tooltips) never;
+    - windows without a shared surface (DirectComposition / WinUI, e.g. the
+      Windows 11 Notepad, whose tab strip is a XAML island: detected by
+      visible children with WS_EX_NOREDIRECTIONBITMAP, checked at first and
+      every second since islands appear after the window; or the surface
+      call fails) and every window when the reader is unavailable:
+      PrintWindow(PW_RENDERFULLCONTENT) every frame. }
+var
+  WI: TWDWindowInfo;
+  GTI: TWDGUIThreadInfo;
+  CR: TRect;
+  Now_: QWord;
+  Active, HasFrame, NeedFull, DidFull: Boolean;
+  Res: TWDSharedResult;
+begin
+  if (E.Mode = 2) or (FShared = nil) then begin
+    WD_PrintWindow(H, E.Dib.DC, WD_PW_RENDERFULLCONTENT);
+    Exit;
+  end;
+  Now_ := GetTickCount64;
+  if (E.Mode = 0) or (Now_ - E.LastDComp >= 1000) then begin
+    E.LastDComp := Now_;
+    if HasDCompContent(H) then begin
+      E.Mode := 2;
+      WD_PrintWindow(H, E.Dib.DC, WD_PW_RENDERFULLCONTENT);
+      Exit;
+    end;
+  end;
+  WI := Default(TWDWindowInfo);
+  WI.cbSize := SizeOf(WI);
+  if not WD_GetWindowInfo(H, WI) then begin
+    WD_PrintWindow(H, E.Dib.DC, WD_PW_RENDERFULLCONTENT);
+    Exit;
+  end;
+  // client rect in window (= bitmap = surface) coordinates
+  CR := WI.rcClient;
+  OffsetRect(CR, -WI.rcWindow.Left, -WI.rcWindow.Top);
+  HasFrame := (CR.Left > 0) or (CR.Top > 0) or
+    (CR.Right < WI.rcWindow.Right - WI.rcWindow.Left) or
+    (CR.Bottom < WI.rcWindow.Bottom - WI.rcWindow.Top);
+  Active := WI.dwWindowStatus and WD_WS_ACTIVECAPTION <> 0;
+  NeedFull := HasFrame and ((E.LastFull = 0) or (Now_ - E.LastFull >= 1000) or
+    (Active <> E.WasActive) or (FSB.Active and (FSB.Wnd = H)));
+  if HasFrame and not NeedFull then begin
+    GTI := Default(TWDGUIThreadInfo);
+    GTI.cbSize := SizeOf(GTI);
+    if WD_GetGUIThreadInfo(GetWindowThreadProcessId(H, nil), GTI) and
+       (GTI.flags and WD_GUI_INMENUMODE <> 0) then
+      NeedFull := True;   // the menu bar highlight is in the frame
+  end;
+  DidFull := False;
+  if NeedFull then begin
+    WD_PrintWindow(H, E.Dib.DC, WD_PW_RENDERFULLCONTENT);
+    E.LastFull := Now_;
+    E.WasActive := Active;
+    DidFull := True;
+  end;
+  GdiFlush;   // GDI must be done with the bitmap before we write into it
+  Res := TWDSharedSurfaceReader(FShared).CopyRect(H, CR, E.Dib.Bits, E.Dib.W, E.Dib.H);
+  case Res of
+    wsrOk:
+      E.Mode := 1;
+    wsrNoSurface:
+      begin
+        E.Mode := 2;
+        if not DidFull then WD_PrintWindow(H, E.Dib.DC, WD_PW_RENDERFULLCONTENT);
+      end;
+    wsrRetry:
+      if not DidFull then WD_PrintWindow(H, E.Dib.DC, WD_PW_RENDERFULLCONTENT);
+  end;
 end;
 
 function TWDWinHiddenSource.Grab(Dst: PByte): Boolean;
@@ -948,6 +1059,7 @@ begin
   for i := 0 to FWins.Count - 1 do
     FitWindow(HWND(FWins[i]), not CacheHas(HWND(FWins[i])));
   for i := 0 to High(FCache) do FCache[i].Seen := False;
+  if FShared <> nil then TWDSharedSurfaceReader(FShared).BeginFrame;
 
   GdiFlush;
   FillDWord(FCanvas.Bits^, FW * FH, FBackground);
@@ -988,6 +1100,7 @@ begin
       BitBlt(FCanvas.DC, V.Left, V.Top, V.Right - V.Left, V.Bottom - V.Top,
         FCache[k].Dib.DC, V.Left - R.Left, V.Top - R.Top, SRCCOPY);
   end;
+  if FShared <> nil then TWDSharedSurfaceReader(FShared).EndFrame;
   // windows that are gone
   for i := High(FCache) downto 0 do
     if not FCache[i].Seen then begin

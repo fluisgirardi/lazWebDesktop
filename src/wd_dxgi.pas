@@ -23,7 +23,18 @@ unit wd_dxgi;
   no image (as with GDI).
 
   Must be created, used and freed by one thread (the capture thread), which
-  must be per-monitor DPI aware (DuplicateOutput fails otherwise). }
+  must be per-monitor DPI aware (DuplicateOutput fails otherwise).
+
+  TWDSharedSurfaceReader (hidden desktop backend): reads a window's DWM
+  redirection surface through DwmGetDxSharedSurface (undocumented user32
+  export) + ID3D11Device.OpenSharedResource. Measured in a VirtualBox VM:
+  0.6-0.8 ms per window against 33-60 ms for PrintWindow(PW_RENDERFULLCONTENT),
+  and it works for windows on a hidden desktop (Windows.Graphics.Capture
+  does not: CreateCaptureSession fails there). Limits: the surface holds
+  the window's own drawing only, not the frame DWM draws (title bar,
+  borders); windows without a redirection surface (DirectComposition /
+  WinUI, e.g. the Windows 11 Notepad) make the call fail, so the caller
+  falls back to PrintWindow for them. }
 
 {$mode objfpc}{$H+}
 {$PACKRECORDS C}
@@ -84,6 +95,44 @@ type
     { Updates the internal image and copies it into Dst (BGRA, stride
       W*4). False = no image this time (secure desktop, being recreated). }
     function Grab(Dst: PByte): Boolean;
+    property LastError: String read FLastError;
+  end;
+
+  { Result of TWDSharedSurfaceReader.CopyRect. }
+  TWDSharedResult = (wsrOk,
+    wsrNoSurface,   // the window has no shared surface: never will (WinUI...)
+    wsrRetry);      // not this time (size changing, GPU error): try again later
+
+  TWDSharedEntry = record
+    Wnd: HWND;
+    Handle: THandle;
+    Tex, Staging: IUnknown;
+    W, H: Integer;
+    Used: Boolean;
+  end;
+
+  { TWDSharedSurfaceReader }
+
+  TWDSharedSurfaceReader = class
+  private
+    FDevice, FContext: IUnknown;
+    FTried, FOk: Boolean;
+    FEntries: array of TWDSharedEntry;
+    FLastError: String;
+    function EnsureDevice: Boolean;
+    function EntryIndex(H: HWND): Integer;
+  public
+    destructor Destroy; override;
+    { False if Direct3D 11 or DwmGetDxSharedSurface is missing. }
+    function Available: Boolean;
+    { Copies rectangle R (window coordinates, i.e. relative to
+      GetWindowRect's top-left) of window H's surface into Dst, a BGRA image
+      of AW x AH pixels (stride AW*4) laid out in the same coordinates. }
+    function CopyRect(H: HWND; const R: TRect; Dst: PByte; AW, AH: Integer): TWDSharedResult;
+    { Frame bracketing: entries of windows not used between BeginFrame and
+      EndFrame are released. }
+    procedure BeginFrame;
+    procedure EndFrame;
     property LastError: String read FLastError;
   end;
 
@@ -244,10 +293,46 @@ type
 
   ID3D11Device = interface(IUnknown)
     ['{DB6F6DDB-AC77-4E88-8253-819DF9BBF140}']
-    procedure _CreateBuffer; stdcall;
+    procedure _CreateBuffer; stdcall;                 // 3
     procedure _CreateTexture1D; stdcall;
     function CreateTexture2D(const pDesc: TD3D11_TEXTURE2D_DESC; pInitialData: Pointer;
-      out ppTexture2D: IUnknown): HRESULT; stdcall;
+      out ppTexture2D: IUnknown): HRESULT; stdcall;   // 5
+    procedure _CreateTexture3D; stdcall;
+    procedure _CreateShaderResourceView; stdcall;
+    procedure _CreateUnorderedAccessView; stdcall;
+    procedure _CreateRenderTargetView; stdcall;
+    procedure _CreateDepthStencilView; stdcall;       // 10
+    procedure _CreateInputLayout; stdcall;
+    procedure _CreateVertexShader; stdcall;
+    procedure _CreateGeometryShader; stdcall;
+    procedure _CreateGeometryShaderWithStreamOutput; stdcall;
+    procedure _CreatePixelShader; stdcall;            // 15
+    procedure _CreateHullShader; stdcall;
+    procedure _CreateDomainShader; stdcall;
+    procedure _CreateComputeShader; stdcall;
+    procedure _CreateClassLinkage; stdcall;
+    procedure _CreateBlendState; stdcall;             // 20
+    procedure _CreateDepthStencilState; stdcall;
+    procedure _CreateRasterizerState; stdcall;
+    procedure _CreateSamplerState; stdcall;
+    procedure _CreateQuery; stdcall;
+    procedure _CreatePredicate; stdcall;              // 25
+    procedure _CreateCounter; stdcall;
+    procedure _CreateDeferredContext; stdcall;
+    function OpenSharedResource(hResource: THandle; const ReturnedInterface: TGUID;
+      out ppResource: IUnknown): HRESULT; stdcall;    // 28
+  end;
+
+  ID3D11Texture2D = interface(IUnknown)
+    ['{6F15AAF2-D208-4E89-9AB4-489535D34F9C}']
+    procedure _GetDevice; stdcall;
+    procedure _GetPrivateData; stdcall;
+    procedure _SetPrivateData; stdcall;
+    procedure _SetPrivateDataInterface; stdcall;
+    procedure _GetType; stdcall;
+    procedure _SetEvictionPriority; stdcall;
+    procedure _GetEvictionPriority; stdcall;
+    procedure GetDesc(out pDesc: TD3D11_TEXTURE2D_DESC); stdcall;
   end;
 
   ID3D11DeviceContext = interface(IUnknown)
@@ -334,6 +419,177 @@ begin
     DXGI_ERROR_SESSION_DISCONNECTED: Result := Result + ' (SESSION_DISCONNECTED)';
     HRESULT($80070005): Result := Result + ' (E_ACCESSDENIED: desktop seguro?)';
   end;
+end;
+
+{ TWDSharedSurfaceReader }
+
+type
+  TDwmGetDxSharedSurface = function(h: HWND; out phSurface: THandle;
+    pAdapterLuid: Pointer; pFmtWindow, pPresentFlags: PULONG;
+    pWin32kUpdateId: PUInt64): BOOL; stdcall;
+
+var
+  GSharedFn: TDwmGetDxSharedSurface = nil;
+  GSharedTried: Boolean = False;
+
+const
+  DXGI_FORMAT_B8G8R8X8_UNORM = 88;
+
+destructor TWDSharedSurfaceReader.Destroy;
+var
+  i: Integer;
+begin
+  for i := 0 to High(FEntries) do begin
+    FEntries[i].Staging := nil;
+    FEntries[i].Tex := nil;
+  end;
+  FEntries := nil;
+  FContext := nil;
+  FDevice := nil;
+  inherited Destroy;
+end;
+
+function TWDSharedSurfaceReader.EnsureDevice: Boolean;
+var
+  Dev: ID3D11Device;
+  Ctx: ID3D11DeviceContext;
+  H: HRESULT;
+begin
+  if FTried then Exit(FOk);
+  FTried := True;
+  FOk := False;
+  if not GSharedTried then begin
+    Pointer(GSharedFn) := GetProcAddress(GetModuleHandle('user32.dll'), 'DwmGetDxSharedSurface');
+    GSharedTried := True;
+  end;
+  if not Assigned(GSharedFn) then begin
+    FLastError := 'DwmGetDxSharedSurface nao existe neste Windows';
+    Exit(False);
+  end;
+  if not LoadD3D11 then begin
+    FLastError := 'd3d11.dll indisponivel';
+    Exit(False);
+  end;
+  H := GD3D11CreateDevice(nil, D3D_DRIVER_TYPE_HARDWARE, 0,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, nil, 0, D3D11_SDK_VERSION, Dev, nil, Ctx);
+  if Failed(H) then begin
+    FLastError := 'D3D11CreateDevice falhou: ' + HResultStr(H);
+    Exit(False);
+  end;
+  FDevice := Dev;
+  FContext := Ctx;
+  FOk := True;
+  Result := True;
+end;
+
+function TWDSharedSurfaceReader.Available: Boolean;
+begin
+  Result := EnsureDevice;
+end;
+
+function TWDSharedSurfaceReader.EntryIndex(H: HWND): Integer;
+var
+  i: Integer;
+begin
+  for i := 0 to High(FEntries) do
+    if FEntries[i].Wnd = H then Exit(i);
+  Result := Length(FEntries);
+  SetLength(FEntries, Result + 1);
+  FEntries[Result] := Default(TWDSharedEntry);
+  FEntries[Result].Wnd := H;
+end;
+
+procedure TWDSharedSurfaceReader.BeginFrame;
+var
+  i: Integer;
+begin
+  for i := 0 to High(FEntries) do FEntries[i].Used := False;
+end;
+
+procedure TWDSharedSurfaceReader.EndFrame;
+var
+  i: Integer;
+begin
+  for i := High(FEntries) downto 0 do
+    if not FEntries[i].Used then begin
+      FEntries[i].Staging := nil;
+      FEntries[i].Tex := nil;
+      Delete(FEntries, i, 1);
+    end;
+end;
+
+function TWDSharedSurfaceReader.CopyRect(H: HWND; const R: TRect; Dst: PByte;
+  AW, AH: Integer): TWDSharedResult;
+var
+  Hs: THandle;
+  Luid: Int64;
+  Fmt, Flags: ULONG;
+  Upd: UInt64;
+  k, X0, Y0, X1, Y1, Y: Integer;
+  T2: ID3D11Texture2D;
+  D: TD3D11_TEXTURE2D_DESC;
+  Tex, Stg: IUnknown;
+  M: TD3D11_MAPPED_SUBRESOURCE;
+  HR: HRESULT;
+begin
+  Result := wsrRetry;
+  if not EnsureDevice then Exit(wsrNoSurface);
+  Hs := 0;
+  // no redirection surface (DirectComposition/WinUI windows): it fails
+  if not GSharedFn(H, Hs, @Luid, @Fmt, @Flags, @Upd) or (Hs = 0) then
+    Exit(wsrNoSurface);
+  k := EntryIndex(H);
+  FEntries[k].Used := True;
+  if (FEntries[k].Handle <> Hs) or (FEntries[k].Tex = nil) then begin
+    // new window or the surface was recreated (resize)
+    FEntries[k].Staging := nil;
+    FEntries[k].Tex := nil;
+    FEntries[k].Handle := 0;
+    HR := ID3D11Device(FDevice).OpenSharedResource(Hs, IID_ID3D11Texture2D, Tex);
+    if Failed(HR) then begin
+      FLastError := 'OpenSharedResource: ' + HResultStr(HR);
+      Exit;
+    end;
+    if Tex.QueryInterface(IID_ID3D11Texture2D, T2) <> S_OK then Exit;
+    T2.GetDesc(D);
+    if not (D.Format in [DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8X8_UNORM]) then
+      Exit(wsrNoSurface);
+    D.MipLevels := 1; D.ArraySize := 1; D.SampleCount := 1; D.SampleQuality := 0;
+    D.Usage := D3D11_USAGE_STAGING; D.BindFlags := 0;
+    D.CPUAccessFlags := D3D11_CPU_ACCESS_READ; D.MiscFlags := 0;
+    HR := ID3D11Device(FDevice).CreateTexture2D(D, nil, Stg);
+    if Failed(HR) then begin
+      FLastError := 'CreateTexture2D: ' + HResultStr(HR);
+      Exit;
+    end;
+    FEntries[k].Tex := Tex;
+    FEntries[k].Staging := Stg;
+    FEntries[k].Handle := Hs;
+    FEntries[k].W := D.Width;
+    FEntries[k].H := D.Height;
+  end;
+  // the surface is laid out like the window rect; a different size means
+  // the window is being resized: not this frame
+  if (FEntries[k].W <> AW) or (FEntries[k].H <> AH) then Exit(wsrRetry);
+  X0 := Max(R.Left, 0); Y0 := Max(R.Top, 0);
+  X1 := Min(R.Right, AW); Y1 := Min(R.Bottom, AH);
+  if (X1 <= X0) or (Y1 <= Y0) then Exit(wsrOk);
+  ID3D11DeviceContext(FContext).CopyResource(Pointer(FEntries[k].Staging),
+    Pointer(FEntries[k].Tex));
+  HR := ID3D11DeviceContext(FContext).Map(Pointer(FEntries[k].Staging), 0,
+    D3D11_MAP_READ, 0, M);
+  if Failed(HR) then begin
+    FLastError := 'Map: ' + HResultStr(HR);
+    Exit;
+  end;
+  try
+    for Y := Y0 to Y1 - 1 do
+      Move((PByte(M.pData) + SizeInt(Y) * M.RowPitch + X0 * 4)^,
+        (Dst + (SizeInt(Y) * AW + X0) * 4)^, (X1 - X0) * 4);
+  finally
+    ID3D11DeviceContext(FContext).Unmap(Pointer(FEntries[k].Staging), 0);
+  end;
+  Result := wsrOk;
 end;
 
 { TWDDxgiCapture }

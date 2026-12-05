@@ -217,10 +217,11 @@ Lessons (hidden desktop):
   frame comes out in the classic style). Then a hybrid was tried and also
   rejected: GPU-drawn parts of a window come out black with flag 0 (the
   Windows 11 Notepad tab strip), and the "client all black → use DWM"
-  check can't see a partly black client. **Final decision (user,
-  2026-11-30): `PW_RENDERFULLCONTENT` for every window, every frame**
-  (~40 ms per window in the VM; ~80 ms with Notepad full screen). For
-  reference, the rejected hybrid: `PaintWindow` took the whole window with
+  check can't see a partly black client. Then `PW_RENDERFULLCONTENT` for
+  every window, every frame (~40 ms per window in the VM). **Current
+  (2026-12-04): shared surface + DWM frame**, see "Capture alternatives"
+  below. For reference, the rejected hybrid: `PaintWindow` took the whole
+  window with
   `PW_RENDERFULLCONTENT` only when the frame may have changed (new window,
   size, `WS_ACTIVECAPTION` change via `GetWindowInfo`, `GUI_INMENUMODE`,
   a tracked scroll bar of the window itself, or every 1000 ms) and every
@@ -235,7 +236,36 @@ Lessons (hidden desktop):
 - Windows 11 Notepad (WinUI, packaged) on the hidden desktop: renders
   correctly with flag 2, typing works after a click in the text. Its
   launcher exits at once (as `SessionCommand` it logs out), and it
-  restores the real user's tabs (state in the real profile).
+  restores the real user's tabs (state in the real profile). It is
+  started by the activation service, so it is **not in the session's job
+  object**: it survives logout and server death (found two such Notepads
+  left from tests). Also single instance: a new launch may open its window
+  in an existing Notepad process, on that process's (other) desktop.
+- **Capture alternatives tested (2026-12-04, scratch program, VM)**:
+  * Windows.Graphics.Capture `CreateForWindow`: works on the real desktop,
+    **not** on a hidden one (item size 0x0, `CreateCaptureSession` fails
+    with 0x8007139F). Discarded.
+  * `DwmGetDxSharedSurface` (undocumented user32 export) +
+    `ID3D11Device.OpenSharedResource`: works on a hidden desktop, 0.6-0.8 ms
+    per window (vs 59 ms for PrintWindow(2) in the same run), follows
+    content changes. The surface is window-sized but holds only what the
+    window draws: no DWM frame, and no DirectComposition content (XAML
+    islands are visible children with `WS_EX_NOREDIRECTIONBITMAP`,
+    class `Microsoft.UI.Content.DesktopChildSiteBridge`); windows with no
+    redirection bitmap at all make the call fail.
+  * Implemented (`TWDSharedSurfaceReader` in `wd_dxgi`, used by
+    `TWDWinHiddenSource.PaintWindow`): per window, mode 1 = client area
+    from the shared surface every frame + frame by PrintWindow(2) when it
+    may have changed (new, size, activation, menu mode, own scroll bar
+    tracked, every 1 s; windows without frame never); mode 2 =
+    PrintWindow(2) every frame, chosen when the window or a visible child
+    has `WS_EX_NOREDIRECTIONBITMAP` (checked first and every 1 s) or the
+    surface call fails. A surface of a different size than the window
+    (resizing) uses PrintWindow(2) for that frame only.
+    `WEBDESKTOP_CAPTURE=printwindow` forces mode 2. Measured: grab ~5 ms
+    with the LCL test app or conhost, ~50 ms while the Notepad is open,
+    input to screen 26 ms average (was 45). Verified visually: LCL app
+    (Windows 11 frame, typing, menu, maximize), conhost, Notepad tabs.
 - Windows 11 answers `HTCAPTION` to `WM_NCHITTEST` over the maximize and
   minimize buttons (only `HTCLOSE` is reported): `CaptionButtonAt`
   measures the close button with the hit test (binary search) and derives
