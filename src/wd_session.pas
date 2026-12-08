@@ -18,7 +18,7 @@ unit wd_session;
 interface
 
 uses
-  Classes, SysUtils, wd_auth, wd_backend, wd_capture, wd_protocol;
+  Classes, SysUtils, wd_auth, wd_backend, wd_capture, wd_protocol, wd_ipc;
 
 type
   TWDSessionState = (ssStarting, ssRunning, ssFailed, ssClosed);
@@ -45,6 +45,7 @@ type
     Id: String;
     UserName: String;
     UserId: String;
+    FormClass: String;     // /tela/<class> session; '' = desktop session
     DisplayName: String;
     Width, Height: Integer;
     State: TWDSessionState;
@@ -80,6 +81,7 @@ type
     FWidth, FHeight: Integer;
     FFixedSize: Boolean;   // resolution does not follow the client
     FCommand: String;
+    FFormClass: String;  // /tela/<class>: runs this executable showing that form
     FDisplay: TWDDesktopHost;
     FCapture: TWDCaptureThread;
     FStarter: TThread;
@@ -97,7 +99,7 @@ type
     procedure CaptureLog(const Msg: String);
   public
     constructor Create(AManager: TWDSessionManager; const AAuth: TWDAuthInfo;
-      AReqWidth: Integer = 0; AReqHeight: Integer = 0);
+      AReqWidth: Integer = 0; AReqHeight: Integer = 0; const AFormClass: String = '');
     destructor Destroy; override;
     procedure StartAsync;
     procedure AttachClient(Client: TObject);
@@ -118,6 +120,7 @@ type
     property Id: String read FId;
     property Auth: TWDAuthInfo read FAuth;
     property State: TWDSessionState read FState;
+    property FormClass: String read FFormClass;
     property Display: TWDDesktopHost read FDisplay;
   end;
 
@@ -143,7 +146,7 @@ type
     function RegisterConnectionLocked(Handle: TObject): TWDConnection;
     function FindSessionLocked(const AId: String): TWDSession;
     function AcquireSessionLocked(const AInfo: TWDAuthInfo; AReqW, AReqH: Integer;
-      out Err: String; out ACreated: Boolean): TWDSession;
+      const AForm: String; out Err: String; out ACreated: Boolean): TWDSession;
     procedure RemoveAndFree(S: TWDSession);
   public
     // configuration (copied into each new session)
@@ -166,6 +169,9 @@ type
     CloseOnAppExit: Boolean;
     RequireAuth: Boolean;
     AnonymousUser: String;
+    { Master<->session IPC (owned by TWebDesktopServer); nil = /tela/<class>
+      sessions are not available. }
+    Ipc: TWDIpcServer;
 
     constructor Create(ATransport: TWDTransport; ATokens: TWDTokenStore);
     destructor Destroy; override;
@@ -191,7 +197,17 @@ type
 implementation
 
 uses
-  wd_utils;
+  wd_utils, wd_sessionapp;
+
+{ Command line that starts this same executable inside a session. }
+function SelfCommandLine: String;
+begin
+  {$IFDEF UNIX}
+  Result := 'exec ''' + StringReplace(ParamStr(0), '''', '''\''''', [rfReplaceAll]) + '''';
+  {$ELSE}
+  Result := '"' + ParamStr(0) + '"';
+  {$ENDIF}
+end;
 
 type
   TWDStarterThread = class(TThread)
@@ -218,9 +234,11 @@ end;
 { TWDSession }
 
 constructor TWDSession.Create(AManager: TWDSessionManager; const AAuth: TWDAuthInfo;
-  AReqWidth: Integer; AReqHeight: Integer);
+  AReqWidth: Integer; AReqHeight: Integer; const AFormClass: String);
 var
   Opts: TWDHostOptions;
+  Ctx: TWDIpcContext;
+  Key: String;
 begin
   inherited Create;
   FManager := AManager;
@@ -246,8 +264,13 @@ begin
       FHeight := EnsureRangeInt(AReqHeight, WD_MIN_HEIGHT, AManager.MaxHeight);
     end;
   end;
-  FCommand := AAuth.SessionCommand;
-  if FCommand = '' then FCommand := AManager.SessionCommand;
+  FFormClass := AFormClass;
+  if FFormClass <> '' then
+    FCommand := SelfCommandLine   // this executable, showing that form
+  else begin
+    FCommand := AAuth.SessionCommand;
+    if FCommand = '' then FCommand := AManager.SessionCommand;
+  end;
 
   // AcquireSessionLocked checked that the backend exists on this platform
   FDisplay := WDDesktopHostClass(AManager.Backend).Create;
@@ -291,6 +314,24 @@ begin
   FDisplay.ExtraEnv.Values['WEBDESKTOP_USER'] := FAuth.UserName;
   FDisplay.ExtraEnv.Values['WEBDESKTOP_UID'] := FAuth.UserId;
   FDisplay.ExtraEnv.Values['WEBDESKTOP_SESSION'] := FId;
+  if FFormClass <> '' then begin
+    // the session process connects back to the master with this secret
+    Key := RandomHex(24);
+    Ctx := Default(TWDIpcContext);
+    Ctx.SessionId := FId;
+    Ctx.UserName := FAuth.UserName;
+    Ctx.UserId := FAuth.UserId;
+    Ctx.FormClass := FFormClass;
+    Ctx.IsAdmin := FAuth.IsAdmin;
+    AManager.Ipc.AddPeer(Ctx, Key);
+    AManager.Ipc.SetPeerSize(FId, FWidth, FHeight);
+    FDisplay.ExtraEnv.Values[WD_ENV_FORM] := FFormClass;
+    FDisplay.ExtraEnv.Values[WD_ENV_IPC] := '127.0.0.1:' + IntToStr(AManager.Ipc.Port);
+    FDisplay.ExtraEnv.Values[WD_ENV_IPC_KEY] := Key;
+    FDisplay.ExtraEnv.Values[WD_ENV_WIDTH] := IntToStr(FWidth);
+    FDisplay.ExtraEnv.Values[WD_ENV_HEIGHT] := IntToStr(FHeight);
+    WDWipeString(Key);
+  end;
 end;
 
 destructor TWDSession.Destroy;
@@ -324,6 +365,8 @@ begin
     // report the real size: fixed screens (real monitor) have their own,
     // and hosts may adjust the requested one (RDP: even width)
     FDisplay.CurrentSize(FWidth, FHeight);
+    if (FFormClass <> '') and Assigned(FManager.Ipc) then
+      FManager.Ipc.SetPeerSize(FId, FWidth, FHeight);
     // hosts that started the main program themselves
     FMainApp := FDisplay.MainProcess;
     if (FMainApp <> nil) and (FDisplay.LastError <> '') then
@@ -376,10 +419,11 @@ end;
 procedure TWDSession.SendHello(Client: TObject);
 begin
   FManager.FTransport.SendText(Client, Format(
-    '{"t":"hello","session":"%s","user":"%s","uid":"%s","display":"%s","w":%d,"h":%d,"resize":%s}',
+    '{"t":"hello","session":"%s","user":"%s","uid":"%s","display":"%s","w":%d,"h":%d,"resize":%s,"form":"%s"}',
     [FId, JSONEscape(FAuth.UserName), JSONEscape(FAuth.UserId), JSONEscape(FDisplay.DisplayName),
      FWidth, FHeight, BoolToStr(not FFixedSize and FDisplay.SupportsResize and
-       (FManager.ResolutionMode = rmClientDynamic), 'true', 'false')]));
+       (FManager.ResolutionMode = rmClientDynamic), 'true', 'false'),
+     JSONEscape(FFormClass)]));
 end;
 
 procedure TWDSession.CaptureSend(Client: TObject; const Data: TBytes);
@@ -457,6 +501,8 @@ begin
   if FDisplay.Resize(W, H) then begin
     FWidth := W;
     FHeight := H;
+    if (FFormClass <> '') and Assigned(FManager.Ipc) then
+      FManager.Ipc.SetPeerSize(FId, W, H);
     FManager.Log(Format('Sessao %s redimensionada para %dx%d', [FId, W, H]));
   end else
     FManager.Log(Format('Sessao %s: falha ao redimensionar para %dx%d: %s',
@@ -507,6 +553,9 @@ begin
     LeaveCriticalSection(FLock);
   end;
   FreeAndNil(FCapture);
+  // the session process loses its link to the master (and exits)
+  if (FFormClass <> '') and Assigned(FManager.Ipc) then
+    FManager.Ipc.RemovePeer(FId);
   // 3) tear down processes and the screen (FDisplay frees FMainApp)
   FMainApp := nil;
   if Assigned(FDisplay) then
@@ -528,6 +577,7 @@ begin
   Result.Id := FId;
   Result.UserName := FAuth.UserName;
   Result.UserId := FAuth.UserId;
+  Result.FormClass := FFormClass;
   Result.DisplayName := FDisplay.DisplayName;
   Result.Width := FWidth;
   Result.Height := FHeight;
@@ -617,7 +667,8 @@ begin
 end;
 
 function TWDSessionManager.AcquireSessionLocked(const AInfo: TWDAuthInfo;
-  AReqW, AReqH: Integer; out Err: String; out ACreated: Boolean): TWDSession;
+  AReqW, AReqH: Integer; const AForm: String; out Err: String;
+  out ACreated: Boolean): TWDSession;
 var
   i: Integer;
   S: TWDSession;
@@ -625,10 +676,19 @@ begin
   Err := '';
   Result := nil;
   ACreated := False;
+  if AForm <> '' then begin
+    // only registered classes, and only when the IPC is running
+    if (WDFindSessionForm(AForm) = nil) or (Ipc = nil) or not Ipc.Active then begin
+      Err := 'Tela "' + AForm + '" nao disponivel';
+      Exit;
+    end;
+  end;
+  // each /tela/<class> has sessions of its own, apart from the desktop ones
   if Policy in [spShared, spPerUser] then
     for i := 0 to FSessions.Count - 1 do begin
       S := TWDSession(FSessions[i]);
       if not (S.State in [ssStarting, ssRunning]) then Continue;
+      if not SameText(S.FormClass, AForm) then Continue;
       if (Policy = spShared) or (S.Auth.UserName = AInfo.UserName) then
         Exit(S);
     end;
@@ -650,7 +710,11 @@ begin
        WDDesktopHostClass(Backend).MaxInstances]);
     Exit;
   end;
-  Result := TWDSession.Create(Self, AInfo, AReqW, AReqH);
+  if AForm <> '' then
+    Result := TWDSession.Create(Self, AInfo, AReqW, AReqH,
+      WDFindSessionForm(AForm).ClassName)   // canonical spelling
+  else
+    Result := TWDSession.Create(Self, AInfo, AReqW, AReqH);
   ACreated := True;
   FSessions.Add(Result);
   Result.StartAsync;
@@ -712,7 +776,7 @@ begin
           Info.UserName := AnonymousUser;
         end;
       end;
-      S := AcquireSessionLocked(Info, Ev.A, Ev.B, Err, Created);
+      S := AcquireSessionLocked(Info, Ev.A, Ev.B, Ev.Arg, Err, Created);
       if S = nil then begin
         FTransport.SendText(Handle, '{"t":"error","msg":"' + JSONEscape(Err) + '"}');
         FTransport.CloseClient(Handle);

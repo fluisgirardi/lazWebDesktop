@@ -6,13 +6,15 @@ uses
   {$IFDEF UNIX}
   cthreads,
   {$ENDIF}
-  Interfaces, Forms, umain;
+  Interfaces, Forms, wd_lclsession, umain, upedidos;
 
 
 begin
   RequireDerivedFormResource := True;
   Application.Scaled := True;
   Application.Initialize;
-  Application.CreateForm(TFormMain, FormMain);
+  // started by the server for /tela/<class>? then show only that form
+  if not WDRunSessionForm then
+    Application.CreateForm(TFormMain, FormMain);
   Application.Run;
 end.

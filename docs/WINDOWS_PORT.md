@@ -490,11 +490,21 @@ Code-sign the binaries and document it for customers.
   the main app logs that user out; killing the server (Task Manager) kills
   all session processes; restarting the server cleans the runtime dirs.
 
-### M4 — Option A "self-process" session mode (cross-platform)
-Design in ARCHITECTURE §10. Needs the user's answers to the open questions
-there (master LCL vs service, IPC now?, kiosk vs multi-window). On Windows the
-relaunched exe simply gets the session's `lpDesktop`; the session app should
-size its main form to the session and exit = logout.
+### M4 — Option A: forms at `/tela/<class>` + IPC — DONE on Linux (2026-12-07)
+Design and implementation: ARCHITECTURE §10. To do on Windows:
+- build `webdesktop_lcl.lpk` and the LCL demo; run `tests/test_ipc.pas`
+  (no display needed) and `tests/formtest.py` (needs the master activated
+  without a click: `WD_AUTOSTART=1 WD_HTTP=.. WD_WSPORT=..`);
+- the session command is `"<ParamStr(0)>"` and the IPC variables travel in
+  the host's `ExtraEnv`: check each backend passes `ExtraEnv` to the main
+  program (hidden desktop: CreateProcessW env block; RDS: the Task Scheduler
+  path — env vars may need another channel there, e.g. a file in the
+  session's runtime dir or command-line arguments);
+- loopback TCP is reachable from hidden desktops and RDS sessions (same
+  machine); with RDS the child runs as another Windows user: fine for
+  127.0.0.1, check the firewall doesn't prompt;
+- no window manager on hidden desktops either: the kiosk form is borderless
+  at (0,0); check dialogs show and get focus.
 
 ### M5 — RDS backend (`bkWinTerminalServices`) — DONE (2026-12-02)
 

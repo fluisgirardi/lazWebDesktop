@@ -20,6 +20,10 @@
         <DefaultFilename Value="../webdesktop.lpk" Prefer="True"/>
       </Item>
       <Item>
+        <PackageName Value="webdesktop_lcl"/>
+        <DefaultFilename Value="../webdesktop_lcl.lpk" Prefer="True"/>
+      </Item>
+      <Item>
         <PackageName Value="LCL"/>
       </Item>
     </RequiredPackages>
@@ -35,6 +39,14 @@
         <HasResources Value="True"/>
         <ResourceBaseClass Value="Form"/>
         <UnitName Value="umain"/>
+      </Unit>
+      <Unit>
+        <Filename Value="upedidos.pas"/>
+        <IsPartOfProject Value="True"/>
+        <ComponentName Value="FormPedidos"/>
+        <HasResources Value="True"/>
+        <ResourceBaseClass Value="Form"/>
+        <UnitName Value="upedidos"/>
       </Unit>
     </Units>
   </ProjectOptions>

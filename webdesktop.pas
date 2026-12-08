@@ -8,9 +8,9 @@ unit webdesktop;
 interface
 
 uses
-  WebDesktopServer, wd_register, wd_auth, wd_session, wd_capture, wd_protocol, 
-  wd_simd, wd_zstd, wd_utils, wd_password, wd_backend, wd_winauth,
-  LazarusPackageIntf;
+  WebDesktopServer, wd_register, wd_auth, wd_session, wd_ipc, wd_sessionapp, 
+  wd_capture, wd_protocol, wd_simd, wd_zstd, wd_utils, wd_password, 
+  wd_backend, wd_winauth, LazarusPackageIntf;
 
 implementation
 

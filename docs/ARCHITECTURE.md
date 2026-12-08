@@ -59,6 +59,9 @@ and mouse go the other way and are injected with XTEST.
 | `wd_winauth.pas` | portable (stub off Windows) | `TWDWindowsAuthenticator`: login with Windows accounts (`LogonUserW`), fills `SystemUser/SystemDomain/SystemPassword` |
 | `wd_xtest.pas`, `wd_xrandr.pas` | **X11** | Minimal bindings |
 | `wd_clientfiles.inc` | generated | `client/*` embedded as byte arrays (`tools/gen_client_inc.sh`, uses FPC's `data2inc`) |
+| `wd_ipc.pas` | portable | Master↔form-process IPC (§10) |
+| `wd_sessionapp.pas` | portable | `/tela/<class>` form registry, `WDSession` for the form process (§10) |
+| `lcl/wd_lclsession.pas` | portable (LCL, package `webdesktop_lcl`) | `WDRunSessionForm` (§10) |
 | `wd_register.pas` | portable | IDE registration |
 
 \* "portable*" = no OS calls of its own; still publishes the Xvfb-specific
@@ -205,43 +208,107 @@ rehashes on login when `WDPasswordIterations` was raised
 - Code comments and README are in **English**; log messages and UI strings
   are still **Portuguese** (translation offered, not requested).
 - Don't commit unless the user asks (the user commits themselves).
+- Forms of the app: only an **LCL master** exports them, at the endpoint
+  **`/tela/<class>`** (no public CLI option), one form per session in its
+  own process, with master↔form IPC; dialogs are placed by the developer
+  (§10).
 
-## 10. Pending design: "graphical app serving windows per session" (option A)
+## 10. Forms of the application itself: `/tela/<class>` (option A) — DONE on Linux (2026-12-07)
 
-Discussed but not started. Goal: a Lazarus GUI program whose forms appear in
-each user's session after login. Conclusion: one LCL process cannot drive
-several displays (the widgetset is a per-process singleton; on Windows each
-thread belongs to exactly one desktop and LCL has one UI thread), so:
+Goal: an LCL application that hosts `TWebDesktopServer` can also export some
+of **its own forms**; each one is opened at `http://host/tela/<ClassName>`
+and runs in a session of its own. One LCL process cannot drive several
+displays (the widgetset is a per-process singleton; on Windows a window never
+moves to another session/desktop), so the form is created by **the master's
+own executable started inside that session**. Rejected alternatives: B (one
+process, many displays), C (offscreen rendering = a new widgetset), master's
+forms captured window by window (input/focus, modals and the single UI thread
+would be shared by all users), D (fork "zygote": maybe later, Linux only).
 
-**Option A (recommended, agreed direction):** the server relaunches **its
-own executable** inside each session (`ParamStr(0) --webdesktop-session …`).
-The `.lpr` checks `WDIsSessionProcess` and creates the per-user forms;
-otherwise it is the master that hosts `TWebDesktopServer`.
+Decisions made with the user (2026-12-07):
+
+| Master process | What a session can run |
+|---|---|
+| **Service / console** (no LCL, e.g. `webdesktopconsole`) | Only external applications (`SessionCommand`, `LaunchInSession`). `/tela/...` is 404 (no forms registered, IPC not started). |
+| **LCL application** | External applications **and** the registered forms (`/tela/<class>`). |
+
+- No public command-line option: the URL selects the form; the class name,
+  IPC address and secret reach the child through its environment (internal).
+- One form per session, kiosk style: borderless, at (0,0), covering the
+  session and following the browser window (`$size` event). Dialogs/other
+  forms it opens appear in the same session; **the developer** places them
+  over the first form (`poMainFormCenter`…) — there is no window manager.
+- The form runs in another process, so it reaches the master's memory
+  through the IPC (required by the user in the first version).
+- Closing the form = the process exits = session closed with logout (same
+  rule as `CloseSessionOnAppExit`). If the link to the master drops (session
+  closed, master died), the form process terminates itself.
+
+### Pieces
+
+| Unit | Package | Role |
+|---|---|---|
+| `wd_ipc.pas` | webdesktop | `TWDIpcServer` (master) / `TWDIpcClient` (child): loopback TCP, framing = u32 LE length + JSON object (format in the unit header) |
+| `wd_sessionapp.pas` | webdesktop | Form registry (`WDRegisterSessionForm`, `WDFindSessionForm`), `WDIsSessionProcess`, `WDSession` (the child's view: `Call`, `OnEvent`, `OnResize`, `OnDisconnect`, `UserName/UserId/SessionId/FormClassName`, `Width/Height`) |
+| `src/lcl/wd_lclsession.pas` | **webdesktop_lcl** (requires LCL) | `WDRunSessionForm`: in the child, connects, creates the form as main form, kiosk sizing, `Application.Terminate` on disconnect |
+
+The core package stays LCL-free (console/service masters don't link LCL).
 
 ```pascal
-begin
-  Application.Initialize;
-  if WDIsSessionProcess then
-    Application.CreateForm(TMainForm, MainForm)     // uses WDSession.UserName/UserId
-  else
-    Application.CreateForm(TServerForm, ServerForm); // hosts TWebDesktopServer
-  Application.Run;  // in a session: closing the main form = logout
-end.
+// .lpr of the LCL master
+Application.Initialize;
+if not WDRunSessionForm then                  // True in a /tela/<class> child
+  Application.CreateForm(TFormMain, FormMain);
+Application.Run;
+
+// form unit
+initialization
+  WDRegisterSessionForm(TFormPedidos);         // both roles: registry = allow-list
+
+// master: handlers run on the MAIN thread (Synchronize) -> may touch its data
+WD.RegisterMethod('pedidos.listar', @RpcListar);   // function(const Ctx: TWDIpcContext; P: TJSONData): TJSONData
+WD.SendToSession(SessionId, 'pedidos.mudou', Data); // Data is freed
+WD.Broadcast('pedidos.mudou');
+
+// child (the exported form)
+J := WDSession.Call('pedidos.listar');          // result owned by caller; raises EWDRemoteError
+WDSession.OnEvent := @SessionEvent;              // main thread
 ```
 
-Planned API: `SessionMode = (smExternalCommand {today, unchanged},
-smSelfProcess)`; unit `wd_sessionapp` (`WDIsSessionProcess`,
-`WDSession.UserName/UserId/SessionId/IsAdmin`, optional kiosk form sized to
-the session); optional master↔session IPC (`SendToSession`, `Broadcast`,
-`OnSessionMessage` / `WDSession.Send`, `OnMessage` on the LCL main thread).
-Rejected: B (one process, many displays), C (offscreen rendering = a new
-widgetset), D (fork "zygote": later optimisation, Linux only).
+### Flow
+1. `GET /tela/<class>`: registered class + IPC running → the client page with
+   `<base href="../">` (relative URLs keep working, also behind a proxy
+   prefix); else 404.
+2. The client sends `a <token> <w> <h> <class>`. `AcquireSessionLocked`
+   rejects unknown classes and matches existing sessions by
+   (policy, user, **class**): a form never shares a session with a desktop
+   session or another form.
+3. `TWDSession.Create` registers an IPC peer (session id, user, class,
+   random 24-byte key) and puts `WEBDESKTOP_FORM / _IPC / _IPC_KEY / _WIDTH /
+   _HEIGHT` in the host's `ExtraEnv`; the command is `exec '<ParamStr(0)>'`
+   (Windows: `"<ParamStr(0)>"`).
+4. Child: `WDRunSessionForm` → `WDSession.Connect` (hello with session +
+   key; master answers `welcome` with the current size) → form created.
+5. Resize (`z`) → `Ipc.SetPeerSize` → `$size` event → form `SetBounds`.
+6. `Shutdown` → `Ipc.RemovePeer` (closes the connection) → host Stop.
 
-Open questions the user has **not answered yet**:
-1. Master process: LCL app with an admin form, or a service?
-2. Master↔session IPC needed now?
-3. Session UI: single kiosk fullscreen form, or several windows with a WM?
-4. (Was "is Windows a requirement?" — now answered: **yes**, the port starts.)
+### IPC details / limits
+- One connection per session; wrong key / unknown session / duplicate →
+  refused. Calls from one child are serialized; handler exceptions return
+  only the message; unknown method → error; frame limit 16 MB; default call
+  timeout 30 s (blocks the calling thread — the child's UI while waiting).
+- Reader loops must use `CanReadEx` (synapse buffers frames internally;
+  `CanRead` alone left frames stuck — found by `tests/test_ipc.pas`).
+- `TWDIpcServer.Stop` (on Deactivate, after `CloseAll`) pumps
+  `CheckSynchronize` while connection threads finish (one may be inside
+  `Synchronize`).
+- The key is in the child's environment: other processes of the **same OS
+  user** can read it (`/proc/<pid>/environ`) — same limitation as the rest
+  of the isolation (see "Session isolation").
+- Open (not needed yet): calls from the master to the child; IPC for
+  external-command sessions; per-user permission per class (today: any
+  logged-in user may open any registered class — check in the
+  authenticator/`OnHTTPRequest` if needed).
 
 ## 11. How things were tested on Linux
 
@@ -257,3 +324,15 @@ Open questions the user has **not answered yet**:
 - Browser checks via headless Chrome (node is not installed on this box).
 - Gotcha: after a click, wait a little before typing in tests, or the first
   keystrokes arrive before the focus change.
+- `tests/test_ipc.pas` (wd_ipc alone, no display): handshake, calls on the
+  main thread, errors, events, Stop/RemovePeer with a connected client.
+  Build: `fpc -Fusrc -Fu<laz_synapse source dir> tests/test_ipc.pas`.
+- `tests/formtest.py` (/tela/<class> end to end, saves PNG screenshots):
+  run the LCL demo as master on its own display —
+  `Xvfb :150 &`, `DISPLAY=:150 WD_AUTOSTART=1 WD_HTTP=18380 WD_WSPORT=18381
+  demo/webdesktopdemo`, then `WD_HTTP=18380 WD_WSPORT=18381 python3
+  tests/formtest.py <outdir>`. Checks 404s, separate sessions for ana and
+  bruno, an order typed by ana reaching bruno's form via the master's
+  memory + broadcast, resize, "Fechar" = logout. Killing the master: the
+  form processes exit by themselves (IPC lost) and the next Activate cleans
+  the orphaned Xvfb.

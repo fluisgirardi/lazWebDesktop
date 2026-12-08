@@ -47,6 +47,14 @@
         <UnitName Value="wd_session"/>
       </Item>
       <Item>
+        <Filename Value="src/wd_ipc.pas"/>
+        <UnitName Value="wd_ipc"/>
+      </Item>
+      <Item>
+        <Filename Value="src/wd_sessionapp.pas"/>
+        <UnitName Value="wd_sessionapp"/>
+      </Item>
+      <Item>
         <Filename Value="src/wd_capture.pas"/>
         <UnitName Value="wd_capture"/>
       </Item>

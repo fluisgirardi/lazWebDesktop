@@ -4,6 +4,12 @@ unit WebDesktopServer;
   wd_backend) and streams them to the browser over HTTP + WebSocket, with
   login and session management.
 
+  Forms of the application itself (LCL masters): register them with
+  wd_sessionapp.WDRegisterSessionForm(TPedidosForm); http://host/tela/TPedidosForm
+  then opens a session of its own where this executable shows only that
+  form (wd_lclsession.WDRunSessionForm in the .lpr). The form talks to the
+  master through RegisterMethod / SendToSession / Broadcast (wd_ipc).
+
   Minimal usage:
     WD := TWebDesktopServer.Create(Self);
     WD.Width := 1280; WD.Height := 720;
@@ -24,7 +30,8 @@ interface
 
 uses
   Classes, SysUtils, fphttpserver, HTTPDefs, syWebSocketServer, syconnectedclient,
-  sywebsocketcommon, syncobjs, blcksock, wd_auth, wd_backend, wd_session, wd_protocol;
+  sywebsocketcommon, syncobjs, blcksock, fpjson, wd_auth, wd_backend, wd_session,
+  wd_protocol, wd_ipc;
 
 type
   EWebDesktopError = class(Exception);
@@ -124,6 +131,7 @@ type
     FCarriersLock: TRTLCriticalSection;
     FLoginFails: TStringList; // ip -> "failures;tick"
     FLoginLock: TRTLCriticalSection;
+    FIpc: TWDIpcServer;
 
     procedure SetActive(AValue: Boolean);
     procedure SetAuthenticator(AValue: TWDCustomAuthenticator);
@@ -158,6 +166,17 @@ type
     function Sessions: TWDSessionInfoArray;
     function CloseSession(const ASessionId: String; const AReason: String = ''): Boolean;
     function LaunchInSession(const ASessionId, ACommandLine: String): Boolean;
+
+    { ---- /tela/<class> sessions: master <-> session process (wd_ipc) ----
+      Methods may be registered before or after activation. Handlers run on
+      the main thread; AContext says which session/user is calling. }
+    procedure RegisterMethod(const AName: String; AHandler: TWDRemoteMethod);
+    procedure UnregisterMethod(const AName: String);
+    { Pushes an event to one session's form (OnEvent there). AData is freed.
+      False if that session has no connected form. }
+    function SendToSession(const ASessionId, AEvent: String; AData: TJSONData = nil): Boolean;
+    { Pushes an event to every connected form. AData is freed. }
+    procedure Broadcast(const AEvent: String; AData: TJSONData = nil);
   published
     property Active: Boolean read FActive write SetActive default False;
     property HTTPPort: Integer read FHTTPPort write FHTTPPort default 8080;
@@ -234,7 +253,7 @@ type
 implementation
 
 uses
-  wd_utils;
+  wd_utils, wd_sessionapp;
 
 {$I wd_clientfiles.inc}
 
@@ -415,6 +434,7 @@ begin
   InitCriticalSection(FCarriersLock);
   FLoginFails := TStringList.Create;
   InitCriticalSection(FLoginLock);
+  FIpc := TWDIpcServer.Create;
 end;
 
 destructor TWebDesktopServer.Destroy;
@@ -436,6 +456,7 @@ begin
   DoneCriticalSection(FCarriersLock);
   FLoginFails.Free;
   DoneCriticalSection(FLoginLock);
+  FIpc.Free;
   inherited Destroy;
 end;
 
@@ -556,6 +577,15 @@ begin
     OnLog := @MgrLog;
     OnSessionEvent := @MgrSessionEvent;
   end;
+  // forms of this executable (/tela/<class>) need the IPC with their process
+  if WDSessionFormCount > 0 then begin
+    if FIpc.Start(0) then begin
+      FSessions.Ipc := FIpc;
+      MgrLog(Format('Telas exportadas: %d (IPC em 127.0.0.1:%d)',
+        [WDSessionFormCount, FIpc.Port]));
+    end else
+      MgrLog('AVISO: falha ao iniciar o IPC: /tela/<classe> indisponivel');
+  end;
 
   FWS := TsyWebSocketServer.Create(FWebSocketPort);
   FWS.OnClientConnected := @WSConnected;
@@ -599,6 +629,7 @@ begin
   // 2) shut down sessions (capture, clients, Xvfb)
   if Assigned(FSessions) then
     FSessions.CloseAll;
+  FIpc.Stop;
 
   // 3) close the remaining connections and wait for their OnTerminate (which
   //    runs via Synchronize on the main thread and references FWS) before freeing FWS
@@ -796,6 +827,28 @@ begin
   Result := Assigned(FSessions) and FSessions.LaunchInSession(ASessionId, ACommandLine);
 end;
 
+procedure TWebDesktopServer.RegisterMethod(const AName: String;
+  AHandler: TWDRemoteMethod);
+begin
+  FIpc.RegisterMethod(AName, AHandler);
+end;
+
+procedure TWebDesktopServer.UnregisterMethod(const AName: String);
+begin
+  FIpc.UnregisterMethod(AName);
+end;
+
+function TWebDesktopServer.SendToSession(const ASessionId, AEvent: String;
+  AData: TJSONData): Boolean;
+begin
+  Result := FIpc.SendToSession(ASessionId, AEvent, AData);
+end;
+
+procedure TWebDesktopServer.Broadcast(const AEvent: String; AData: TJSONData);
+begin
+  FIpc.Broadcast(AEvent, AData);
+end;
+
 function TWebDesktopServer.ServeFile(const APath: String;
   AResponse: TFPHTTPConnectionResponse): Boolean;
 
@@ -946,6 +999,20 @@ begin
       Json(200, '{}')
     else
       Json(404, '{"error":"Sessao nao encontrada"}');
+  end
+
+  // a form of this executable in a session of its own: the same client page,
+  // with a <base> so its relative URLs still point at the root
+  else if (ARequest.Method = 'GET') and (Copy(Path, 1, 6) = '/tela/') then begin
+    if Assigned(FSessions.Ipc) and (WDFindSessionForm(Copy(Path, 7, MaxInt)) <> nil) and
+       ServeFile('/index.html', AResponse) then begin
+      AResponse.Content := StringReplace(AResponse.Content, '<head>',
+        '<head><base href="../">', []);
+      AResponse.Code := 200;
+    end else begin
+      AResponse.Code := 404;
+      AResponse.Content := 'Not found';
+    end;
   end
 
   else if (ARequest.Method = 'GET') and ServeFile(Path, AResponse) then

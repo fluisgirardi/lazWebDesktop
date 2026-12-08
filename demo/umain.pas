@@ -6,7 +6,8 @@ interface
 
 uses
   Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls, ExtCtrls,
-  ComCtrls, Spin, Menus, LCLIntf, WebDesktopServer, wd_auth, wd_session;
+  ComCtrls, Spin, Menus, LCLIntf, fpjson, WebDesktopServer, wd_auth, wd_session,
+  wd_ipc;
 
 type
 
@@ -47,6 +48,10 @@ type
   private
     FServer: TWebDesktopServer;
     FUsers: TWDUserListAuthenticator;
+    FPedidos: TStringList;  // data kept in the master's memory, used by /tela/TFormPedidos
+    procedure AutoStart(Data: PtrInt);
+    function RpcListar(const AContext: TWDIpcContext; AParams: TJSONData): TJSONData;
+    function RpcAdicionar(const AContext: TWDIpcContext; AParams: TJSONData): TJSONData;
     procedure ServerLog(Sender: TObject; const Msg: String);
     procedure ServerSessionEvent(Sender: TObject; Kind: TWDSessionEventKind;
       const Info: TWDSessionInfo);
@@ -90,11 +95,52 @@ begin
   EdCommand.Text := 'conhost.exe cmd.exe';  // run directly, no shell
   {$ENDIF}
   ChkHome.Hint := 'HOME de cada usuario em ' + UserHomesBase + PathDelim + '<usuario>';
+  // methods called by the exported form (upedidos, /tela/TFormPedidos)
+  FPedidos := TStringList.Create;
+  FPedidos.Add('Pedido de exemplo');
+  FServer.RegisterMethod('pedidos.listar', @RpcListar);
+  FServer.RegisterMethod('pedidos.adicionar', @RpcAdicionar);
+  // tests: WD_AUTOSTART=1 [WD_HTTP=.. WD_WSPORT=..] activates without a click
+  if GetEnvironmentVariable('WD_AUTOSTART') = '1' then
+    Application.QueueAsyncCall(@AutoStart, 0);
+end;
+
+procedure TFormMain.AutoStart(Data: PtrInt);
+begin
+  EdHttpPort.Value := StrToIntDef(GetEnvironmentVariable('WD_HTTP'), EdHttpPort.Value);
+  EdWsPort.Value := StrToIntDef(GetEnvironmentVariable('WD_WSPORT'), EdWsPort.Value);
+  BtnStartClick(nil);
 end;
 
 procedure TFormMain.FormDestroy(Sender: TObject);
 begin
   FServer.Active := False;
+  FPedidos.Free;
+end;
+
+function TFormMain.RpcListar(const AContext: TWDIpcContext;
+  AParams: TJSONData): TJSONData;
+var
+  A: TJSONArray;
+  i: Integer;
+begin
+  A := TJSONArray.Create;
+  for i := 0 to FPedidos.Count - 1 do A.Add(FPedidos[i]);
+  Result := A;
+end;
+
+function TFormMain.RpcAdicionar(const AContext: TWDIpcContext;
+  AParams: TJSONData): TJSONData;
+var
+  Texto: String;
+begin
+  Texto := '';
+  if AParams is TJSONObject then Texto := Trim(TJSONObject(AParams).Get('texto', ''));
+  if Texto = '' then raise Exception.Create('Texto vazio');
+  FPedidos.Add(Format('%s (%s)', [Texto, AContext.UserName]));
+  ServerLog(Self, Format('Pedido de %s: %s', [AContext.UserName, Texto]));
+  FServer.Broadcast('pedidos.mudou');   // every open form reloads
+  Result := nil;
 end;
 
 procedure TFormMain.BtnStartClick(Sender: TObject);
@@ -160,12 +206,14 @@ begin
     FServer.UserHomeBase := '';
   FServer.Active := True;
   BtnStart.Caption := 'Desativar';
-  ServerLog(Self, Format('Abra http://localhost:%d/', [FServer.HTTPPort]));
+  ServerLog(Self, Format('Abra http://localhost:%d/ ou http://localhost:%0:d/tela/TFormPedidos',
+    [FServer.HTTPPort]));
 end;
 
 procedure TFormMain.ServerLog(Sender: TObject; const Msg: String);
 begin
   MemoLog.Lines.Add(Msg);
+  if GetEnvironmentVariable('WD_AUTOSTART') = '1' then WriteLn(Msg);
 end;
 
 procedure TFormMain.ServerSessionEvent(Sender: TObject;

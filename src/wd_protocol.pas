@@ -27,13 +27,15 @@ unit wd_protocol;
 
   Server -> client, TEXT message: control JSON
     {"t":"hello","session":"..","user":"..","uid":"..","display":"..",
-     "w":W,"h":H,"resize":true|false}
+     "w":W,"h":H,"resize":true|false,"form":"<class>|"}
     {"t":"error","msg":"..","auth":true?}
     {"t":"bye","reason":"..","logout":true|false}
 
   Client -> server, TEXT message, space-separated fields:
-    a <token> [w h]    authenticates the connection (mandatory first message);
-                       w h = resolution wanted by the client (optional)
+    a <token> [w h [form]]  authenticates the connection (mandatory first
+                       message); w h = resolution wanted by the client
+                       (optional; 0 0 = none); form = class name of a
+                       /tela/<class> page (its own session showing that form)
     m <x> <y>          move pointer
     b <button> <0|1>   X11 button (1 left, 2 middle, 3 right, 4/5 wheel, 8/9 back/forward)
     k <keysym> <0|1>   key (X11 keysym)
@@ -82,6 +84,7 @@ type
     Kind: TWDInputKind;
     A, B: Integer;   // m: x,y | b: button,pressed | k: keysym,pressed | z, a: w,h
     Text: String;    // a: token
+    Arg: String;     // a: form class ('' = normal desktop session)
   end;
 
 const
@@ -116,6 +119,7 @@ begin
   Ev.A := 0;
   Ev.B := 0;
   Ev.Text := '';
+  Ev.Arg := '';
   Result := False;
   if S = '' then Exit;
   P := 1;
@@ -128,6 +132,7 @@ begin
            Ev.Text := NextField(S, P);
            if not TryStrToInt(NextField(S, P), Ev.A) then Ev.A := 0;
            if not TryStrToInt(NextField(S, P), Ev.B) then Ev.B := 0;
+           Ev.Arg := NextField(S, P);
          end;
     'm': begin
            Ev.Kind := ikMotion;
