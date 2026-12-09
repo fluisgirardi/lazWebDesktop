@@ -1,0 +1,56 @@
+object FormTela: TFormTela
+  Left = 0
+  Height = 400
+  Top = 0
+  Width = 600
+  Caption = 'Valores do CLP'
+  ClientHeight = 400
+  ClientWidth = 600
+  OnCreate = FormCreate
+  object LblUser: TLabel
+    Left = 6
+    Height = 17
+    Top = 6
+    Width = 588
+    Align = alTop
+    BorderSpacing.Around = 6
+    Caption = 'Usuario'
+  end
+  object LblClock: TLabel
+    Left = 24
+    Height = 24
+    Top = 60
+    Width = 200
+    Caption = 'MArea.Clock_5Hz'
+    Font.Height = -18
+    ParentFont = False
+  end
+  object HMIClock: THMILabel
+    Left = 24
+    Height = 60
+    Top = 92
+    Width = 200
+    AutoSize = False
+    Font.Height = -48
+    Font.Style = [fsBold]
+    ParentFont = False
+    Enabled = True
+    NumberFormat = '#0'
+    FormatDateTimeOptions = []
+  end
+  object LblStatus: TLabel
+    Left = 6
+    Height = 17
+    Top = 377
+    Width = 588
+    Align = alBottom
+    BorderSpacing.Around = 6
+    Caption = 'Status'
+  end
+  object TimerStatus: TTimer
+    Interval = 500
+    OnTimer = TimerStatusTimer
+    Left = 400
+    Top = 60
+  end
+end

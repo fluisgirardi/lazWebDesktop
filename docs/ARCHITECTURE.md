@@ -310,6 +310,45 @@ WDSession.OnEvent := @SessionEvent;              // main thread
   logged-in user may open any registered class — check in the
   authenticator/`OnHTTPRequest` if needed).
 
+### PLC connections of the form processes (PascalSCADA)
+
+Every `/tela/<class>` process creates the drivers of its forms, and open
+handles cannot be shared across processes, so without care each session would
+open its own connection to every PLC. PascalSCADA solves it with **driver
+redundancy** (2026-12-09, `docs/site/en/driver-redundancy.md` in PascalSCADA):
+the drivers of the same group elect one master per machine and the others
+follow it — tags get the master's values, writes go through it, the follower's
+port never opens the device. Nothing changes in lazWebDesktop; the
+application:
+
+- sets `Redundancy.Mode = rmAuto` on its drivers;
+- in the `.lpr`, before creating any form, makes the session processes pure
+  followers (they die on logout, so they must never own the connection):
+
+  ```pascal
+  Application.Initialize;
+  if WDIsSessionProcess then
+    RedundancyModeOverride:=rmFollowerOnly;   // unit redundancytypes
+  if not WDRunSessionForm then
+    Application.CreateForm(TFormMain, FormMain);
+  ```
+
+The master process owns the connections. The same OS user is assumed today
+(see "Session isolation"); if sessions ever run as other users, give the
+drivers a `Redundancy.SharedSecret`. On Windows the election mutex is per
+logon session (`Local\`), but followers connect through the global pipe, so
+followers in other sessions work. Per-user write permission is still the HMI's
+user management, not the redundancy.
+
+Working example: `demo_scada/` (`webdesktopscada`). A data module (`udmplc`)
+holds the S7CommPlus port, driver and tags and is created by every process,
+before `WDRunSessionForm`; the master shows the tag and the driver state, and
+`/tela/TFormTela` only shows tag values. `WD_DEMO_PLC=host[:port]` points it
+at another PLC. Checked 2026-12-09 with a fake PLC (no S7 answer) on
+127.0.0.1: two sessions (ana, bruno) open the form as followers, every PLC
+connection in 15 s came from the master process, and the sessions exit by
+themselves a few seconds after the master is killed.
+
 ## 11. How things were tested on Linux
 
 - `tests/test_simd.pas` (SIMD vs scalar, at -O1/-O2/-O3) and

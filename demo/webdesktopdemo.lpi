@@ -11,6 +11,9 @@
     <BuildModes>
       <Item Name="Default" Default="True"/>
     </BuildModes>
+    <PublishOptions>
+      <Version Value="2"/>
+    </PublishOptions>
     <RunParams>
       <FormatVersion Value="2"/>
     </RunParams>
@@ -38,7 +41,6 @@
         <ComponentName Value="FormMain"/>
         <HasResources Value="True"/>
         <ResourceBaseClass Value="Form"/>
-        <UnitName Value="umain"/>
       </Unit>
       <Unit>
         <Filename Value="upedidos.pas"/>
@@ -46,7 +48,6 @@
         <ComponentName Value="FormPedidos"/>
         <HasResources Value="True"/>
         <ResourceBaseClass Value="Form"/>
-        <UnitName Value="upedidos"/>
       </Unit>
     </Units>
   </ProjectOptions>

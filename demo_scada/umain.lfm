@@ -1,0 +1,296 @@
+object FormMain: TFormMain
+  Left = 300
+  Height = 560
+  Top = 200
+  Width = 760
+  Caption = 'WebDesktop - demo SCADA (S7CommPlus compartilhado)'
+  ClientHeight = 560
+  ClientWidth = 760
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  object PanelTop: TPanel
+    Left = 0
+    Height = 196
+    Top = 0
+    Width = 760
+    Align = alTop
+    BevelOuter = bvNone
+    ClientHeight = 196
+    ClientWidth = 760
+    TabOrder = 0
+    object LblRes: TLabel
+      Left = 12
+      Height = 17
+      Top = 14
+      Width = 70
+      Caption = 'Resolucao'
+    end
+    object EdWidth: TSpinEdit
+      Left = 96
+      Height = 27
+      Top = 10
+      Width = 80
+      MaxValue = 7680
+      MinValue = 320
+      TabOrder = 0
+      Value = 1280
+    end
+    object EdHeight: TSpinEdit
+      Left = 184
+      Height = 27
+      Top = 10
+      Width = 80
+      MaxValue = 4320
+      MinValue = 200
+      TabOrder = 1
+      Value = 720
+    end
+    object LblPort: TLabel
+      Left = 284
+      Height = 17
+      Top = 14
+      Width = 60
+      Caption = 'HTTP / WS'
+    end
+    object EdHttpPort: TSpinEdit
+      Left = 356
+      Height = 27
+      Top = 10
+      Width = 72
+      MaxValue = 65535
+      MinValue = 1
+      TabOrder = 2
+      Value = 8080
+    end
+    object EdWsPort: TSpinEdit
+      Left = 436
+      Height = 27
+      Top = 10
+      Width = 72
+      MaxValue = 65535
+      MinValue = 1
+      TabOrder = 3
+      Value = 9080
+    end
+    object CbResMode: TComboBox
+      Left = 520
+      Height = 27
+      Hint = 'Quem define a resolucao do desktop'
+      Top = 10
+      Width = 228
+      ItemHeight = 0
+      ItemIndex = 2
+      Items.Strings = (
+        'Fixa (largura x altura)'
+        'Do navegador no login'
+        'Acompanha a janela do navegador'
+      )
+      ParentShowHint = False
+      ShowHint = True
+      Style = csDropDownList
+      TabOrder = 9
+      Text = 'Acompanha a janela do navegador'
+    end
+    object LblCmd: TLabel
+      Left = 12
+      Height = 17
+      Top = 50
+      Width = 62
+      Caption = 'Comando'
+    end
+    object EdCommand: TEdit
+      Left = 96
+      Height = 27
+      Top = 46
+      Width = 652
+      Anchors = [akTop, akLeft, akRight]
+      TabOrder = 4
+      Text = 'xfwm4 --compositor=off & exec konsole'
+    end
+    object ChkAuth: TCheckBox
+      Left = 96
+      Height = 23
+      Top = 86
+      Width = 142
+      Caption = 'Exigir login'
+      Checked = True
+      State = cbChecked
+      TabOrder = 5
+    end
+    object LblUsers: TLabel
+      Left = 12
+      Height = 17
+      Top = 120
+      Width = 62
+      Caption = 'Usuarios'
+    end
+    object MemoUsers: TMemo
+      Left = 96
+      Height = 70
+      Hint = 'Um por linha: usuario:senha[:uid][:admin]. Cada usuario ganha o proprio desktop.'
+      Top = 116
+      Width = 220
+      Lines.Strings = (
+        'admin:admin:1000:admin'
+        'ana:ana:1001'
+        'bruno:bruno:1002'
+      )
+      ParentShowHint = False
+      ScrollBars = ssAutoVertical
+      ShowHint = True
+      TabOrder = 6
+    end
+    object LblUsersHelp: TLabel
+      Left = 326
+      Height = 51
+      Top = 120
+      Width = 280
+      AutoSize = False
+      Caption = 'usuario:senha[:uid][:admin] - um por linha.'#10'Cada usuario recebe um Xvfb proprio.'#10'Use abas/janelas anonimas diferentes.'
+      WordWrap = True
+    end
+    object ChkHome: TCheckBox
+      Left = 240
+      Height = 23
+      Hint = 'HOME de cada usuario em ~/.local/share/webdesktop/homes/<usuario>'
+      Top = 86
+      Width = 220
+      Caption = 'HOME separado por usuario'
+      Checked = True
+      ParentShowHint = False
+      ShowHint = True
+      State = cbChecked
+      TabOrder = 7
+    end
+    object BtnStart: TButton
+      Left = 620
+      Height = 31
+      Top = 82
+      Width = 128
+      Anchors = [akTop, akRight]
+      Caption = 'Ativar'
+      OnClick = BtnStartClick
+      TabOrder = 8
+    end
+  end
+  object Splitter1: TSplitter
+    Cursor = crVSplit
+    Left = 0
+    Height = 5
+    Top = 364
+    Width = 760
+    Align = alTop
+    ResizeAnchor = akTop
+  end
+  object LvSessions: TListView
+    Left = 0
+    Height = 168
+    Top = 196
+    Width = 760
+    Align = alTop
+    Columns = <
+      item
+        Caption = 'Sessao'
+        Width = 140
+      end
+      item
+        Caption = 'Usuario'
+        Width = 150
+      end
+      item
+        Caption = 'Display'
+        Width = 70
+      end
+      item
+        Caption = 'Resolucao'
+        Width = 100
+      end
+      item
+        Caption = 'Estado'
+        Width = 90
+      end
+      item
+        Caption = 'Clientes'
+        Width = 70
+      end
+      item
+        Caption = 'Ociosa (s)'
+        Width = 80
+      end>
+    PopupMenu = PopupSessions
+    ReadOnly = True
+    RowSelect = True
+    TabOrder = 1
+    ViewStyle = vsReport
+  end
+  object MemoLog: TMemo
+    Left = 0
+    Height = 191
+    Top = 369
+    Width = 760
+    Align = alClient
+    ReadOnly = True
+    ScrollBars = ssAutoBoth
+    TabOrder = 2
+  end
+  object PanelPLC: TPanel
+    Left = 0
+    Height = 76
+    Top = 484
+    Width = 760
+    Align = alBottom
+    BevelOuter = bvNone
+    ClientHeight = 76
+    ClientWidth = 760
+    TabOrder = 4
+    object LblPLCTag: TLabel
+      Left = 12
+      Height = 17
+      Top = 8
+      Width = 120
+      Caption = 'MArea.Clock_5Hz'
+    end
+    object HMIClock: THMILabel
+      Left = 140
+      Height = 30
+      Top = 0
+      Width = 80
+      AutoSize = False
+      Font.Height = -24
+      Font.Style = [fsBold]
+      ParentFont = False
+      Enabled = True
+      NumberFormat = '#0'
+      FormatDateTimeOptions = []
+    end
+    object LblPLC: TLabel
+      Left = 12
+      Height = 17
+      Top = 44
+      Width = 736
+      Caption = 'CLP'
+    end
+  end
+  object TimerSessions: TTimer
+    Interval = 1000
+    OnTimer = TimerSessionsTimer
+    Left = 680
+    Top = 180
+  end
+  object PopupSessions: TPopupMenu
+    Left = 600
+    Top = 180
+    object MiOpen: TMenuItem
+      Caption = 'Abrir no navegador'
+      OnClick = MiOpenClick
+    end
+    object MiLaunch: TMenuItem
+      Caption = 'Executar comando na sessao...'
+      OnClick = MiLaunchClick
+    end
+    object MiClose: TMenuItem
+      Caption = 'Encerrar sessao'
+      OnClick = MiCloseClick
+    end
+  end
+end

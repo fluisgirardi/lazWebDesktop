@@ -11,3 +11,8 @@ tests/winapp/*.exe
 tests/winapp/*.res
 tests/winapp/*.lps
 tests/*.local.ini
+demo_scada/lib/
+demo_scada/webdesktopscada
+demo_scada/*.lps
+demo_scada/*.res
+demo_scada/*.exe
