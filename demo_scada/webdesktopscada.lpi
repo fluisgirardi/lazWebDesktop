@@ -19,6 +19,9 @@
     </RunParams>
     <RequiredPackages>
       <Item>
+        <PackageName Value="pascalscada_dsng"/>
+      </Item>
+      <Item>
         <PackageName Value="webdesktop"/>
         <DefaultFilename Value="../webdesktop.lpk" Prefer="True"/>
       </Item>

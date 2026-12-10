@@ -13,8 +13,8 @@ unit utela;
 interface
 
 uses
-  Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, HMILabel,
-  wd_sessionapp;
+  Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, HMILabel, HMIEdit,
+  HMITrackBar, hmicolorpropertyconnector, wd_sessionapp;
 
 type
 
@@ -22,9 +22,14 @@ type
 
   TFormTela = class(TForm)
     HMIClock: THMILabel;
+    HMIColorPropertyConnector1: THMIColorPropertyConnector;
+    HMIEdit1: THMIEdit;
+    HMITrackBar1: THMITrackBar;
     LblClock: TLabel;
     LblStatus: TLabel;
     LblUser: TLabel;
+    Memo1: TMemo;
+    Panel1: TPanel;
     TimerStatus: TTimer;
     procedure FormCreate(Sender: TObject);
     procedure TimerStatusTimer(Sender: TObject);

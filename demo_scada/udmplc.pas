@@ -24,6 +24,7 @@ type
   { TDMPLC }
 
   TDMPLC = class(TDataModule)
+    DBSilos_Silos_1_CodERP2: TPLCTagNumber;
     S7CommPlusDriver1: TS7CommPlusDriver;
     tagMArea_Clock_5Hz: TPLCTagNumber;
     TCP_UDPPort1: TTCP_UDPPort;

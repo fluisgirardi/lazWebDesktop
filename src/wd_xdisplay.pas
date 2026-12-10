@@ -8,6 +8,13 @@ unit wd_xdisplay;
     (the display is not open to other local users).
   - Session processes run in a new process group (setsid), so Stop
     terminates the whole tree.
+  - Linux: if the server process dies without Stop (SIGTERM, SIGKILL, a
+    crash), the kernel sends SIGTERM to the X server, the dbus-daemon and the
+    session programs (PR_SET_PDEATHSIG). That signal follows the thread that
+    forked, so every fork goes through one thread that lives as long as the
+    process (SpawnProcess), not through the short-lived threads that start
+    sessions or answer HTTP. Elsewhere CleanupStale removes the leftovers on
+    the next start.
   - Isolation (IsolateEnvironment, default True): apps get a clean
     environment (nothing from the server process's graphical/SSH/D-Bus
     session leaks in), their own XDG_RUNTIME_DIR and their own session
@@ -120,7 +127,71 @@ function WDTakeLastXError(ADpy: PDisplay): Integer;
 implementation
 
 uses
-  wd_utils, wd_xrandr, wd_capture_x11;
+  wd_utils, wd_xrandr, wd_capture_x11
+  {$IFDEF LINUX}, Syscall{$ENDIF};
+
+{$IFDEF LINUX}
+const
+  PR_SET_PDEATHSIG = 1;
+{$ENDIF}
+
+type
+  { TWDSpawnerThread - the thread every child process is forked from }
+
+  TWDSpawnerThread = class(TThread)
+  protected
+    procedure Execute; override;
+  public
+    Request: TProcess;
+    Error: String;
+    HasRequest, Done: PRTLEvent;
+  end;
+
+var
+  GSpawnLock: TRTLCriticalSection;
+  GSpawner: TWDSpawnerThread;
+  GServerPid: TPid;
+
+procedure TWDSpawnerThread.Execute;
+begin
+  while True do begin
+    RTLEventWaitFor(HasRequest);
+    if Terminated then Break;
+    Error := '';
+    try
+      Request.Execute;
+    except
+      on E: Exception do Error := E.Message;
+    end;
+    RTLEventSetEvent(Done);
+  end;
+end;
+
+{ Runs P.Execute in the spawner thread and waits for it. The children's
+  PR_SET_PDEATHSIG fires when the thread that forked them ends: this one
+  lives until the unit is finalized. }
+procedure SpawnProcess(P: TProcess);
+var
+  Err: String;
+begin
+  EnterCriticalSection(GSpawnLock);
+  try
+    if GSpawner = nil then begin
+      GSpawner := TWDSpawnerThread.Create(True);
+      GSpawner.HasRequest := RTLEventCreate;
+      GSpawner.Done := RTLEventCreate;
+      GSpawner.Start;
+    end;
+    GSpawner.Request := P;
+    RTLEventSetEvent(GSpawner.HasRequest);
+    RTLEventWaitFor(GSpawner.Done);
+    GSpawner.Request := nil;
+    Err := GSpawner.Error;
+  finally
+    LeaveCriticalSection(GSpawnLock);
+  end;
+  if Err <> '' then raise Exception.Create(Err);
+end;
 
 var
   GPrevErrorHandler: TXErrorHandler;
@@ -284,6 +355,13 @@ procedure TWDXvfbHost.ForkSetSid(Sender: TObject);
 begin
   // runs in the child process between fork and exec: syscalls only.
   fpSetSid;
+  {$IFDEF LINUX}
+  // the server dies without Stop (SIGKILL, a crash...): the kernel ends this
+  // child too - kept across exec (SpawnProcess forks from a long-lived thread)
+  do_syscall(syscall_nr_prctl, PR_SET_PDEATHSIG, SIGTERM);
+  // the server died before the prctl: the signal will never come
+  if fpGetPPid <> GServerPid then fpExit(1);
+  {$ENDIF}
 end;
 
 function TWDXvfbHost.PickDisplayNumber: Integer;
@@ -446,7 +524,7 @@ begin
   FXServer.Options := [];
   FXServer.OnForkEvent := @ForkSetSid;
   try
-    FXServer.Execute;
+    SpawnProcess(FXServer);
   except
     on E: Exception do begin
       FLastError := 'Falha ao executar ' + FXServerCommand + ': ' + E.Message;
@@ -642,7 +720,7 @@ begin
     FBus.Options := [];
     FBus.OnForkEvent := @ForkSetSid;
     try
-      FBus.Execute;
+      SpawnProcess(FBus);
     except
       FreeAndNil(FBus);
       Exit;
@@ -808,7 +886,7 @@ begin
     P.Options := [];
     P.OnForkEvent := @ForkSetSid;
     try
-      P.Execute;
+      SpawnProcess(P);
     except
       on E: Exception do begin
         FLastError := 'Falha ao executar "' + ACommandLine + '": ' + E.Message;
@@ -878,11 +956,22 @@ begin
 end;
 
 initialization
+  GServerPid := fpGetPid;
+  InitCriticalSection(GSpawnLock);
   InitCriticalSection(GXAuthLock);
   InitCriticalSection(GConnLock);
   GReservedDisplays := TList.Create;
 
 finalization
+  if GSpawner <> nil then begin
+    GSpawner.Terminate;
+    RTLEventSetEvent(GSpawner.HasRequest);
+    GSpawner.WaitFor;
+    RTLEventDestroy(GSpawner.HasRequest);
+    RTLEventDestroy(GSpawner.Done);
+    GSpawner.Free;
+  end;
+  DoneCriticalSection(GSpawnLock);
   GReservedDisplays.Free;
   DoneCriticalSection(GXAuthLock);
   DoneCriticalSection(GConnLock);

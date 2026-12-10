@@ -122,10 +122,24 @@ properties (ignored by other backends).
 Session processes run in their own process group (`setsid` in
 `OnForkEvent`), so `Stop` kills the whole tree with `kill(-pgid)`.
 
+Linux: the same hook sets `PR_SET_PDEATHSIG` (SIGTERM), so when the server
+dies without `Stop` (SIGTERM, -9, a crash) the kernel ends the Xvfb, the
+dbus-daemon and the session programs it started. The signal follows the
+*thread* that forked, not the process: sessions start in a short-lived
+`TWDStarterThread` and apps are launched from HTTP threads, so every fork
+goes through `SpawnProcess`, which runs `TProcess.Execute` in one spawner
+thread that lives until the unit is finalized. A child whose server died
+before the `prctl` exits at once (its parent PID is no longer the server's).
+Grandchildren (e.g. a window manager started with `&` by the session
+command) don't get the signal; X clients normally exit when their X server
+goes, and the next `CleanupStale` catches the rest (not verified with a
+desktop session).
+
 `CleanupStale` (called at `Activate`): runtime dirs whose owner PID is dead
 → kill processes whose cmdline/environ references the dir → `RemoveTree`.
-Needed because a server killed with -9 (or stopped in the debugger) leaves
-Xvfb/dbus/apps running.
+On Linux the processes are already gone (above) and it only removes the
+dirs; elsewhere (BSD, no `PDEATHSIG`) it still ends the leftovers of a
+server killed with -9 (or stopped in the debugger).
 
 ## 5. Capture and encoding
 

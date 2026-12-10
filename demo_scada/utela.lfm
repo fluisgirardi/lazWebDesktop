@@ -6,10 +6,11 @@ object FormTela: TFormTela
   Caption = 'Valores do CLP'
   ClientHeight = 400
   ClientWidth = 600
+  LCLVersion = '4.9.0.0'
   OnCreate = FormCreate
   object LblUser: TLabel
     Left = 6
-    Height = 17
+    Height = 16
     Top = 6
     Width = 588
     Align = alTop
@@ -18,9 +19,9 @@ object FormTela: TFormTela
   end
   object LblClock: TLabel
     Left = 24
-    Height = 24
+    Height = 21
     Top = 60
-    Width = 200
+    Width = 142
     Caption = 'MArea.Clock_5Hz'
     Font.Height = -18
     ParentFont = False
@@ -30,27 +31,100 @@ object FormTela: TFormTela
     Height = 60
     Top = 92
     Width = 200
-    AutoSize = False
+    Enabled = True
     Font.Height = -48
     Font.Style = [fsBold]
     ParentFont = False
-    Enabled = True
     NumberFormat = '#0'
     FormatDateTimeOptions = []
   end
   object LblStatus: TLabel
     Left = 6
-    Height = 17
-    Top = 377
+    Height = 16
+    Top = 378
     Width = 588
     Align = alBottom
     BorderSpacing.Around = 6
     Caption = 'Status'
+  end
+  object HMIEdit1: THMIEdit
+    Left = 24
+    Height = 28
+    Top = 160
+    Width = 80
+    Color = clWindow
+    Enabled = True
+    Font.Color = clWindowText
+    ParentFont = False
+    TabOrder = 0
+    NumberFormat = '#0.0'
+    PLCTag = DMPLC.DBSilos_Silos_1_CodERP2
+    EnableMinValue = False
+    EnableMaxValue = False
+  end
+  object HMITrackBar1: THMITrackBar
+    Left = 160
+    Height = 37
+    Top = 152
+    Width = 100
+    Enabled = True
+    TabOrder = 1
+    PLCTag = DMPLC.DBSilos_Silos_1_CodERP2
+  end
+  object Panel1: TPanel
+    Left = 320
+    Height = 50
+    Top = 128
+    Width = 170
+    Caption = 'Panel1'
+    ParentBackground = False
+    ParentColor = False
+    TabOrder = 2
+  end
+  object Memo1: TMemo
+    Left = 47
+    Height = 129
+    Top = 215
+    Width = 408
+    Font.Height = -21
+    Lines.Strings = (
+      'Memo1'
+    )
+    ParentFont = False
+    TabOrder = 3
   end
   object TimerStatus: TTimer
     Interval = 500
     OnTimer = TimerStatusTimer
     Left = 400
     Top = 60
+  end
+  object HMIColorPropertyConnector1: THMIColorPropertyConnector
+    Conditions = <    
+      item
+        IncludeValue1 = False
+        IncludeValue2 = False
+        ZoneType = ztEqual
+        DefaultZone = False
+        ZoneResult = clYellow
+      end    
+      item
+        Value1 = 1
+        Value2 = 1
+        IncludeValue1 = False
+        IncludeValue2 = False
+        ZoneType = ztEqual
+        DefaultZone = False
+        ZoneResult = clLime
+      end>
+    AffectedObjects = <    
+      item
+        Tag = 0
+        TargetObject = Panel1
+        TargetObjectProperty = 'Color'
+        PLCTag = DMPLC.tagMArea_Clock_5Hz
+      end>
+    Left = 272
+    Top = 32
   end
 end
