@@ -1,6 +1,6 @@
 unit wd_lclsession;
 
-{ LCL side of /tela/<class> sessions (package webdesktop_lcl).
+{ LCL side of /screen/<class> sessions (package webdesktop_lcl).
 
   In the .lpr of an LCL application that hosts TWebDesktopServer:
 
@@ -12,7 +12,7 @@ unit wd_lclsession;
     end.
 
   WDRunSessionForm returns False in the master. In a process started by the
-  server for http://host/tela/<class> it connects to the master (wd_ipc),
+  server for http://host/screen/<class> it connects to the master (wd_ipc),
   creates that registered form as the main form, borderless and covering the
   whole session (it follows the browser window), and returns True. Closing
   the form ends the process and so the session (logout). Losing the link to

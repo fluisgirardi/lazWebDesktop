@@ -1,6 +1,6 @@
-unit utela;
+unit uplcvalues;
 
-{ Exported form: http://localhost:8080/tela/TFormTela
+{ Exported form: http://localhost:8080/screen/TFormPLCValues
 
   It runs in a process of its own (one per session) and only SHOWS tag
   values. Its tags are those of DMPLC, which this process also creates; the
@@ -18,9 +18,9 @@ uses
 
 type
 
-  { TFormTela }
+  { TFormPLCValues }
 
-  TFormTela = class(TForm)
+  TFormPLCValues = class(TForm)
     HMIClock: THMILabel;
     HMIColorPropertyConnector1: THMIColorPropertyConnector;
     HMIEdit1: THMIEdit;
@@ -41,30 +41,30 @@ implementation
 
 uses udmplc, redundancytypes;
 
-{ TFormTela }
+{ TFormPLCValues }
 
-procedure TFormTela.FormCreate(Sender: TObject);
+procedure TFormPLCValues.FormCreate(Sender: TObject);
 begin
-  LblUser.Caption := Format('Usuario: %s - sessao %s',
+  LblUser.Caption := Format('User: %s - session %s',
     [WDSession.UserName, WDSession.SessionId]);
   // the tags live in the data module, created before this form (.lpr)
   HMIClock.PLCTag := DMPLC.tagMArea_Clock_5Hz;
   TimerStatusTimer(nil);
 end;
 
-procedure TFormTela.TimerStatusTimer(Sender: TObject);
+procedure TFormPLCValues.TimerStatusTimer(Sender: TObject);
 var
   s: String;
 begin
   // a follower's port never opens: ReallyActive is the master's connection
   if DMPLC.TCP_UDPPort1.ReallyActive then
-    s := 'CLP conectado (pelo processo mestre)'
+    s := 'PLC connected (through the master process)'
   else
-    s := 'CLP sem conexao';
+    s := 'PLC not connected';
   LblStatus.Caption := Format('%s - driver: %s',
     [s, RedundancyRoleName(DMPLC.S7CommPlusDriver1.RedundancyRole)]);
 end;
 
 initialization
-  WDRegisterSessionForm(TFormTela);
+  WDRegisterSessionForm(TFormPLCValues);
 end.

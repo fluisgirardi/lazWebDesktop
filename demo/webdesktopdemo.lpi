@@ -43,9 +43,9 @@
         <ResourceBaseClass Value="Form"/>
       </Unit>
       <Unit>
-        <Filename Value="upedidos.pas"/>
+        <Filename Value="uorders.pas"/>
         <IsPartOfProject Value="True"/>
-        <ComponentName Value="FormPedidos"/>
+        <ComponentName Value="FormOrders"/>
         <HasResources Value="True"/>
         <ResourceBaseClass Value="Form"/>
       </Unit>

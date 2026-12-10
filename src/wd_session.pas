@@ -45,7 +45,7 @@ type
     Id: String;
     UserName: String;
     UserId: String;
-    FormClass: String;     // /tela/<class> session; '' = desktop session
+    FormClass: String;     // /screen/<class> session; '' = desktop session
     DisplayName: String;
     Width, Height: Integer;
     State: TWDSessionState;
@@ -81,7 +81,7 @@ type
     FWidth, FHeight: Integer;
     FFixedSize: Boolean;   // resolution does not follow the client
     FCommand: String;
-    FFormClass: String;  // /tela/<class>: runs this executable showing that form
+    FFormClass: String;  // /screen/<class>: runs this executable showing that form
     FDisplay: TWDDesktopHost;
     FCapture: TWDCaptureThread;
     FStarter: TThread;
@@ -169,7 +169,7 @@ type
     CloseOnAppExit: Boolean;
     RequireAuth: Boolean;
     AnonymousUser: String;
-    { Master<->session IPC (owned by TWebDesktopServer); nil = /tela/<class>
+    { Master<->session IPC (owned by TWebDesktopServer); nil = /screen/<class>
       sessions are not available. }
     Ipc: TWDIpcServer;
 
@@ -683,7 +683,7 @@ begin
       Exit;
     end;
   end;
-  // each /tela/<class> has sessions of its own, apart from the desktop ones
+  // each /screen/<class> has sessions of its own, apart from the desktop ones
   if Policy in [spShared, spPerUser] then
     for i := 0 to FSessions.Count - 1 do begin
       S := TWDSession(FSessions[i]);

@@ -35,7 +35,7 @@ unit wd_protocol;
     a <token> [w h [form]]  authenticates the connection (mandatory first
                        message); w h = resolution wanted by the client
                        (optional; 0 0 = none); form = class name of a
-                       /tela/<class> page (its own session showing that form)
+                       /screen/<class> page (its own session showing that form)
     m <x> <y>          move pointer
     b <button> <0|1>   X11 button (1 left, 2 middle, 3 right, 4/5 wheel, 8/9 back/forward)
     k <keysym> <0|1>   key (X11 keysym)

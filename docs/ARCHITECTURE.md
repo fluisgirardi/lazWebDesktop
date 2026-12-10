@@ -60,7 +60,7 @@ and mouse go the other way and are injected with XTEST.
 | `wd_xtest.pas`, `wd_xrandr.pas` | **X11** | Minimal bindings |
 | `wd_clientfiles.inc` | generated | `client/*` embedded as byte arrays (`tools/gen_client_inc.sh`, uses FPC's `data2inc`) |
 | `wd_ipc.pas` | portable | Master↔form-process IPC (§10) |
-| `wd_sessionapp.pas` | portable | `/tela/<class>` form registry, `WDSession` for the form process (§10) |
+| `wd_sessionapp.pas` | portable | `/screen/<class>` form registry, `WDSession` for the form process (§10) |
 | `lcl/wd_lclsession.pas` | portable (LCL, package `webdesktop_lcl`) | `WDRunSessionForm` (§10) |
 | `wd_register.pas` | portable | IDE registration |
 
@@ -223,14 +223,14 @@ rehashes on login when `WDPasswordIterations` was raised
   are still **Portuguese** (translation offered, not requested).
 - Don't commit unless the user asks (the user commits themselves).
 - Forms of the app: only an **LCL master** exports them, at the endpoint
-  **`/tela/<class>`** (no public CLI option), one form per session in its
+  **`/screen/<class>`** (no public CLI option), one form per session in its
   own process, with master↔form IPC; dialogs are placed by the developer
   (§10).
 
-## 10. Forms of the application itself: `/tela/<class>` (option A) — DONE on Linux (2026-12-07)
+## 10. Forms of the application itself: `/screen/<class>` (option A) — DONE on Linux (2026-12-07)
 
 Goal: an LCL application that hosts `TWebDesktopServer` can also export some
-of **its own forms**; each one is opened at `http://host/tela/<ClassName>`
+of **its own forms**; each one is opened at `http://host/screen/<ClassName>`
 and runs in a session of its own. One LCL process cannot drive several
 displays (the widgetset is a per-process singleton; on Windows a window never
 moves to another session/desktop), so the form is created by **the master's
@@ -243,8 +243,8 @@ Decisions made with the user (2026-12-07):
 
 | Master process | What a session can run |
 |---|---|
-| **Service / console** (no LCL, e.g. `webdesktopconsole`) | Only external applications (`SessionCommand`, `LaunchInSession`). `/tela/...` is 404 (no forms registered, IPC not started). |
-| **LCL application** | External applications **and** the registered forms (`/tela/<class>`). |
+| **Service / console** (no LCL, e.g. `webdesktopconsole`) | Only external applications (`SessionCommand`, `LaunchInSession`). `/screen/...` is 404 (no forms registered, IPC not started). |
+| **LCL application** | External applications **and** the registered forms (`/screen/<class>`). |
 
 - No public command-line option: the URL selects the form; the class name,
   IPC address and secret reach the child through its environment (internal).
@@ -271,26 +271,26 @@ The core package stays LCL-free (console/service masters don't link LCL).
 ```pascal
 // .lpr of the LCL master
 Application.Initialize;
-if not WDRunSessionForm then                  // True in a /tela/<class> child
+if not WDRunSessionForm then                  // True in a /screen/<class> child
   Application.CreateForm(TFormMain, FormMain);
 Application.Run;
 
 // form unit
 initialization
-  WDRegisterSessionForm(TFormPedidos);         // both roles: registry = allow-list
+  WDRegisterSessionForm(TFormOrders);         // both roles: registry = allow-list
 
 // master: handlers run on the MAIN thread (Synchronize) -> may touch its data
-WD.RegisterMethod('pedidos.listar', @RpcListar);   // function(const Ctx: TWDIpcContext; P: TJSONData): TJSONData
-WD.SendToSession(SessionId, 'pedidos.mudou', Data); // Data is freed
-WD.Broadcast('pedidos.mudou');
+WD.RegisterMethod('orders.list', @RpcList);   // function(const Ctx: TWDIpcContext; P: TJSONData): TJSONData
+WD.SendToSession(SessionId, 'orders.changed', Data); // Data is freed
+WD.Broadcast('orders.changed');
 
 // child (the exported form)
-J := WDSession.Call('pedidos.listar');          // result owned by caller; raises EWDRemoteError
+J := WDSession.Call('orders.list');          // result owned by caller; raises EWDRemoteError
 WDSession.OnEvent := @SessionEvent;              // main thread
 ```
 
 ### Flow
-1. `GET /tela/<class>`: registered class + IPC running → the client page with
+1. `GET /screen/<class>`: registered class + IPC running → the client page with
    `<base href="../">` (relative URLs keep working, also behind a proxy
    prefix); else 404.
 2. The client sends `a <token> <w> <h> <class>`. `AcquireSessionLocked`
@@ -326,7 +326,7 @@ WDSession.OnEvent := @SessionEvent;              // main thread
 
 ### PLC connections of the form processes (PascalSCADA)
 
-Every `/tela/<class>` process creates the drivers of its forms, and open
+Every `/screen/<class>` process creates the drivers of its forms, and open
 handles cannot be shared across processes, so without care each session would
 open its own connection to every PLC. PascalSCADA solves it with **driver
 redundancy** (2026-12-09, `docs/site/en/driver-redundancy.md` in PascalSCADA):
@@ -357,7 +357,7 @@ user management, not the redundancy.
 Working example: `demo_scada/` (`webdesktopscada`). A data module (`udmplc`)
 holds the S7CommPlus port, driver and tags and is created by every process,
 before `WDRunSessionForm`; the master shows the tag and the driver state, and
-`/tela/TFormTela` only shows tag values. `WD_DEMO_PLC=host[:port]` points it
+`/screen/TFormPLCValues` only shows tag values. `WD_DEMO_PLC=host[:port]` points it
 at another PLC. Checked 2026-12-09 with a fake PLC (no S7 answer) on
 127.0.0.1: two sessions (ana, bruno) open the form as followers, every PLC
 connection in 15 s came from the master process, and the sessions exit by
@@ -380,7 +380,7 @@ themselves a few seconds after the master is killed.
 - `tests/test_ipc.pas` (wd_ipc alone, no display): handshake, calls on the
   main thread, errors, events, Stop/RemovePeer with a connected client.
   Build: `fpc -Fusrc -Fu<laz_synapse source dir> tests/test_ipc.pas`.
-- `tests/formtest.py` (/tela/<class> end to end, saves PNG screenshots):
+- `tests/formtest.py` (/screen/<class> end to end, saves PNG screenshots):
   run the LCL demo as master on its own display —
   `Xvfb :150 &`, `DISPLAY=:150 WD_AUTOSTART=1 WD_HTTP=18380 WD_WSPORT=18381
   demo/webdesktopdemo`, then `WD_HTTP=18380 WD_WSPORT=18381 python3

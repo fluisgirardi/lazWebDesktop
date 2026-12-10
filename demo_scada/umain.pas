@@ -71,9 +71,9 @@ uses udmplc, redundancytypes;
 
 const
   StateNames: array[TWDSessionState] of String =
-    ('iniciando', 'ativa', 'falhou', 'encerrada');
+    ('starting', 'active', 'failed', 'closed');
   EventNames: array[TWDSessionEventKind] of String =
-    ('iniciada', 'falhou', 'encerrada', 'cliente conectou', 'cliente saiu');
+    ('started', 'failed', 'closed', 'client connected', 'client left');
 
 { TFormMain }
 
@@ -98,9 +98,9 @@ begin
   {$IFDEF WINDOWS}
   EdCommand.Text := 'conhost.exe cmd.exe';  // run directly, no shell
   {$ENDIF}
-  ChkHome.Hint := 'HOME de cada usuario em ' + UserHomesBase + PathDelim + '<usuario>';
+  ChkHome.Hint := 'HOME of each user in ' + UserHomesBase + PathDelim + '<user>';
   // the PLC: this process is the redundancy master of the driver (the first
-  // process of the group), the only one connected; /tela/TFormTela shows the
+  // process of the group), the only one connected; /screen/TFormPLCValues shows the
   // same tag through it
   HMIClock.PLCTag := DMPLC.tagMArea_Clock_5Hz;
   ShowPLCState;
@@ -126,10 +126,10 @@ var
   s: String;
 begin
   if DMPLC.TCP_UDPPort1.ReallyActive then
-    s := 'conectado'
+    s := 'connected'
   else
-    s := 'sem conexao';
-  LblPLC.Caption := Format('CLP %s: %s - driver: %s (as telas recebem os valores por este processo)',
+    s := 'not connected';
+  LblPLC.Caption := Format('PLC %s: %s - driver: %s (the forms get the values through this process)',
     [DMPLC.TCP_UDPPort1.Host, s, RedundancyRoleName(DMPLC.S7CommPlusDriver1.RedundancyRole)]);
 end;
 
@@ -147,7 +147,7 @@ begin
     finally
       Screen.Cursor := crDefault;
     end;
-    BtnStart.Caption := 'Ativar';
+    BtnStart.Caption := 'Start';
     PanelTop.Enabled := True;
     Exit;
   end;
@@ -177,7 +177,7 @@ begin
     Screen.Cursor := crDefault;
   end;
   if ChkAuth.Checked and (FUsers.Users.Count = 0) then begin
-    ShowMessage('Cadastre ao menos um usuario (usuario:senha).');
+    ShowMessage('Add at least one user (user:password).');
     Exit;
   end;
 
@@ -195,8 +195,8 @@ begin
   else
     FServer.UserHomeBase := '';
   FServer.Active := True;
-  BtnStart.Caption := 'Desativar';
-  ServerLog(Self, Format('Abra http://localhost:%d/ ou http://localhost:%0:d/tela/TFormTela',
+  BtnStart.Caption := 'Stop';
+  ServerLog(Self, Format('Open http://localhost:%d/ or http://localhost:%0:d/screen/TFormPLCValues',
     [FServer.HTTPPort]));
 end;
 
@@ -209,7 +209,7 @@ end;
 procedure TFormMain.ServerSessionEvent(Sender: TObject;
   Kind: TWDSessionEventKind; const Info: TWDSessionInfo);
 begin
-  MemoLog.Lines.Add(Format('  sessao %s (%s, %s): %s',
+  MemoLog.Lines.Add(Format('  session %s (%s, %s): %s',
     [Info.Id, Info.UserName, Info.DisplayName, EventNames[Kind]]));
   TimerSessionsTimer(nil);
 end;
@@ -254,7 +254,7 @@ end;
 procedure TFormMain.MiCloseClick(Sender: TObject);
 begin
   if SelectedSessionId <> '' then
-    FServer.CloseSession(SelectedSessionId, 'Encerrada pelo operador');
+    FServer.CloseSession(SelectedSessionId, 'Closed by the operator');
 end;
 
 procedure TFormMain.MiLaunchClick(Sender: TObject);
@@ -262,9 +262,9 @@ var
   Cmd: String;
 begin
   if SelectedSessionId = '' then Exit;
-  Cmd := InputBox('Executar na sessao', 'Comando:', 'xeyes');
+  Cmd := InputBox('Run in session', 'Command:', 'xeyes');
   if (Cmd <> '') and not FServer.LaunchInSession(SelectedSessionId, Cmd) then
-    ShowMessage('Nao foi possivel executar o comando.');
+    ShowMessage('Could not run the command.');
 end;
 
 procedure TFormMain.MiOpenClick(Sender: TObject);

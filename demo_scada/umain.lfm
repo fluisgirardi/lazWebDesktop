@@ -3,7 +3,7 @@ object FormMain: TFormMain
   Height = 560
   Top = 200
   Width = 760
-  Caption = 'WebDesktop - demo SCADA (S7CommPlus compartilhado)'
+  Caption = 'WebDesktop - SCADA demo (shared S7CommPlus)'
   ClientHeight = 560
   ClientWidth = 760
   OnCreate = FormCreate
@@ -23,7 +23,7 @@ object FormMain: TFormMain
       Height = 17
       Top = 14
       Width = 70
-      Caption = 'Resolucao'
+      Caption = 'Resolution'
     end
     object EdWidth: TSpinEdit
       Left = 96
@@ -75,28 +75,28 @@ object FormMain: TFormMain
     object CbResMode: TComboBox
       Left = 520
       Height = 27
-      Hint = 'Quem define a resolucao do desktop'
+      Hint = 'Who sets the desktop resolution'
       Top = 10
       Width = 228
       ItemHeight = 0
       ItemIndex = 2
       Items.Strings = (
-        'Fixa (largura x altura)'
-        'Do navegador no login'
-        'Acompanha a janela do navegador'
+        'Fixed (width x height)'
+        'From the browser at login'
+        'Follows the browser window'
       )
       ParentShowHint = False
       ShowHint = True
       Style = csDropDownList
       TabOrder = 9
-      Text = 'Acompanha a janela do navegador'
+      Text = 'Follows the browser window'
     end
     object LblCmd: TLabel
       Left = 12
       Height = 17
       Top = 50
       Width = 62
-      Caption = 'Comando'
+      Caption = 'Command'
     end
     object EdCommand: TEdit
       Left = 96
@@ -112,7 +112,7 @@ object FormMain: TFormMain
       Height = 23
       Top = 86
       Width = 142
-      Caption = 'Exigir login'
+      Caption = 'Require login'
       Checked = True
       State = cbChecked
       TabOrder = 5
@@ -122,12 +122,12 @@ object FormMain: TFormMain
       Height = 17
       Top = 120
       Width = 62
-      Caption = 'Usuarios'
+      Caption = 'Users'
     end
     object MemoUsers: TMemo
       Left = 96
       Height = 70
-      Hint = 'Um por linha: usuario:senha[:uid][:admin]. Cada usuario ganha o proprio desktop.'
+      Hint = 'One per line: user:password[:uid][:admin]. Each user gets a desktop of their own.'
       Top = 116
       Width = 220
       Lines.Strings = (
@@ -146,16 +146,16 @@ object FormMain: TFormMain
       Top = 120
       Width = 280
       AutoSize = False
-      Caption = 'usuario:senha[:uid][:admin] - um por linha.'#10'Cada usuario recebe um Xvfb proprio.'#10'Use abas/janelas anonimas diferentes.'
+      Caption = 'user:password[:uid][:admin] - one per line.'#10'Each user gets an Xvfb of their own.'#10'Use different private tabs/windows.'
       WordWrap = True
     end
     object ChkHome: TCheckBox
       Left = 240
       Height = 23
-      Hint = 'HOME de cada usuario em ~/.local/share/webdesktop/homes/<usuario>'
+      Hint = 'HOME of each user in ~/.local/share/webdesktop/homes/<user>'
       Top = 86
       Width = 220
-      Caption = 'HOME separado por usuario'
+      Caption = 'Separate HOME per user'
       Checked = True
       ParentShowHint = False
       ShowHint = True
@@ -168,7 +168,7 @@ object FormMain: TFormMain
       Top = 82
       Width = 128
       Anchors = [akTop, akRight]
-      Caption = 'Ativar'
+      Caption = 'Start'
       OnClick = BtnStartClick
       TabOrder = 8
     end
@@ -190,11 +190,11 @@ object FormMain: TFormMain
     Align = alTop
     Columns = <
       item
-        Caption = 'Sessao'
+        Caption = 'Session'
         Width = 140
       end
       item
-        Caption = 'Usuario'
+        Caption = 'User'
         Width = 150
       end
       item
@@ -202,19 +202,19 @@ object FormMain: TFormMain
         Width = 70
       end
       item
-        Caption = 'Resolucao'
+        Caption = 'Resolution'
         Width = 100
       end
       item
-        Caption = 'Estado'
+        Caption = 'State'
         Width = 90
       end
       item
-        Caption = 'Clientes'
+        Caption = 'Clients'
         Width = 70
       end
       item
-        Caption = 'Ociosa (s)'
+        Caption = 'Idle (s)'
         Width = 80
       end>
     PopupMenu = PopupSessions
@@ -268,7 +268,7 @@ object FormMain: TFormMain
       Height = 17
       Top = 44
       Width = 736
-      Caption = 'CLP'
+      Caption = 'PLC'
     end
   end
   object TimerSessions: TTimer
@@ -281,15 +281,15 @@ object FormMain: TFormMain
     Left = 600
     Top = 180
     object MiOpen: TMenuItem
-      Caption = 'Abrir no navegador'
+      Caption = 'Open in the browser'
       OnClick = MiOpenClick
     end
     object MiLaunch: TMenuItem
-      Caption = 'Executar comando na sessao...'
+      Caption = 'Run a command in the session...'
       OnClick = MiLaunchClick
     end
     object MiClose: TMenuItem
-      Caption = 'Encerrar sessao'
+      Caption = 'Close session'
       OnClick = MiCloseClick
     end
   end

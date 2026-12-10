@@ -1,7 +1,7 @@
 unit udmplc;
 
 { The PLC connection of the demo: port, driver and tags, created by EVERY
-  process (the master and each /tela/<class> session process).
+  process (the master and each /screen/<class> session process).
 
   S7CommPlusDriver1.Redundancy.Mode = rmAuto: the processes of this machine
   elect one master for the group 'webdesktop_scada/plc'. The webdesktop master

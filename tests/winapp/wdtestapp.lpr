@@ -54,11 +54,11 @@ begin
 
   MM := TMainMenu.Create(Self);
   Menu := MM;
-  M := TMenuItem.Create(MM); M.Caption := '&Arquivo'; MM.Items.Add(M);
-  I := TMenuItem.Create(M); I.Caption := '&Contar'; I.ShortCut := ShortCut(VK_B, [ssCtrl]);
+  M := TMenuItem.Create(MM); M.Caption := '&File'; MM.Items.Add(M);
+  I := TMenuItem.Create(M); I.Caption := '&Count'; I.ShortCut := ShortCut(VK_B, [ssCtrl]);
   I.OnClick := @CountClick; M.Add(I);
-  I := TMenuItem.Create(M); I.Caption := '&Sobre...'; I.OnClick := @AboutClick; M.Add(I);
-  I := TMenuItem.Create(M); I.Caption := 'Sai&r'; I.ShortCut := ShortCut(VK_Q, [ssCtrl]);
+  I := TMenuItem.Create(M); I.Caption := '&About...'; I.OnClick := @AboutClick; M.Add(I);
+  I := TMenuItem.Create(M); I.Caption := 'E&xit'; I.ShortCut := ShortCut(VK_Q, [ssCtrl]);
   I.OnClick := @QuitClick; M.Add(I);
 
   FEdit := TEdit.Create(Self);
@@ -74,18 +74,18 @@ begin
   FButton := TButton.Create(Self);
   FButton.Parent := Self;
   FButton.SetBounds(280, 10, 160, 30);
-  FButton.Caption := 'Clique aqui';
+  FButton.Caption := 'Click here';
   FButton.OnClick := @ButtonClick;
 
   FCheck := TCheckBox.Create(Self);
   FCheck.Parent := Self;
   FCheck.SetBounds(280, 50, 160, 24);
-  FCheck.Caption := 'Marcar';
+  FCheck.Caption := 'Check';
 
   FCombo := TComboBox.Create(Self);
   FCombo.Parent := Self;
   FCombo.SetBounds(280, 84, 160, 24);
-  FCombo.Items.CommaText := 'Um,Dois,Tres,Quatro';
+  FCombo.Items.CommaText := 'One,Two,Three,Four';
   FCombo.ItemIndex := 0;
 
   FScroll := TScrollBar.Create(Self);
@@ -112,7 +112,7 @@ begin
   FStatus.Parent := Self;
   FStatus.SetBounds(10, 210, 530, 24);
   FStatus.Font.Height := -16;
-  FStatus.Caption := 'pronto';
+  FStatus.Caption := 'ready';
 end;
 
 procedure TTestForm.SetStatus(const S: String);
@@ -135,26 +135,26 @@ procedure TTestForm.DropDrop(Sender, Source: TObject; X, Y: Integer);
 begin
   if FList.ItemIndex >= 0 then begin
     FDrop.Items.Add(FList.Items[FList.ItemIndex]);
-    SetStatus('soltou ' + FList.Items[FList.ItemIndex]);
+    SetStatus('dropped ' + FList.Items[FList.ItemIndex]);
   end;
 end;
 
 procedure TTestForm.ButtonClick(Sender: TObject);
 begin
   Inc(FClicks);
-  SetStatus(Format('botao clicado %d', [FClicks]));
+  SetStatus(Format('button clicked %d', [FClicks]));
 end;
 
 procedure TTestForm.CountClick(Sender: TObject);
 begin
   Inc(FClicks);
-  SetStatus(Format('menu Contar (Ctrl+B) %d', [FClicks]));
+  SetStatus(Format('menu Count (Ctrl+B) %d', [FClicks]));
 end;
 
 procedure TTestForm.AboutClick(Sender: TObject);
 begin
-  ShowMessage('Dialogo modal');
-  SetStatus('dialogo fechado');
+  ShowMessage('Modal dialog');
+  SetStatus('dialog closed');
 end;
 
 procedure TTestForm.QuitClick(Sender: TObject);

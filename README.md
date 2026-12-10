@@ -39,14 +39,14 @@ the X server, not the toolkit.
 | `src/wd_winapi.pas` | Win32 declarations used by the two units above |
 | `src/wd_protocol.pas` | protocol v1 (documented in the unit header) |
 | `src/wd_ipc.pas` | master ↔ form-process IPC (calls + events, JSON over loopback TCP) |
-| `src/wd_sessionapp.pas` | `/tela/<class>`: form registry and `WDSession` for the form process |
+| `src/wd_sessionapp.pas` | `/screen/<class>`: form registry and `WDSession` for the form process |
 | `src/lcl/wd_lclsession.pas` | package `webdesktop_lcl` (LCL): `WDRunSessionForm` |
 | `src/wd_simd.pas` | XOR/sum/R↔B swap with SSE2/AVX2 (derived from `cross_simd.pas`) |
 | `client/` | web client; embedded via `tools/gen_client_inc.sh` → `src/wd_clientfiles.inc` |
 | `demo/` | `webdesktopdemo` (LCL) and `webdesktopconsole` (service/console) |
 | `tests/test_simd.pas` | checks the SIMD routines against the scalar reference |
 | `tests/test_ipc.pas` | IPC unit test (no display) |
-| `tests/formtest.py` | `/tela/<class>` end-to-end test |
+| `tests/formtest.py` | `/screen/<class>` end-to-end test |
 | `tests/test_password.pas` | PBKDF2 test vectors, hash format, rejected formats, rehash |
 | `tests/winapp/` | small LCL app (edit, memo, button, menu with Ctrl shortcut) to check input on Windows |
 
@@ -74,21 +74,21 @@ After editing `client/`, run `tools/gen_client_inc.sh` (or set `ClientDir` to
 serve the files from disk during development). On Windows run it from Git
 Bash, passing FPC's `data2inc.exe` as the argument.
 
-## Forms of the application (`/tela/<class>`)
+## Forms of the application (`/screen/<class>`)
 
 An **LCL application** that hosts the server can also publish some of its own
-forms: `http://host:8080/tela/TFormPedidos` opens, after login, a session of
+forms: `http://host:8080/screen/TFormOrders` opens, after login, a session of
 its own showing only that form (borderless, filling the browser window).
 Service/console servers publish only external applications.
 
 ```pascal
 // form unit: only registered classes can be opened (others are 404)
 initialization
-  WDRegisterSessionForm(TFormPedidos);          // uses wd_sessionapp
+  WDRegisterSessionForm(TFormOrders);          // uses wd_sessionapp
 
 // .lpr (package webdesktop_lcl)
 Application.Initialize;
-if not WDRunSessionForm then                    // started by the server for /tela/...?
+if not WDRunSessionForm then                    // started by the server for /screen/...?
   Application.CreateForm(TFormMain, FormMain);  // no: this is the server
 Application.Run;
 ```
@@ -99,20 +99,20 @@ server's forms. To use data in the server's memory, use the IPC:
 
 ```pascal
 // server: handlers run on the main thread
-WD.RegisterMethod('pedidos.listar', @RpcListar);
-  // function RpcListar(const AContext: TWDIpcContext; AParams: TJSONData): TJSONData;
+WD.RegisterMethod('orders.list', @RpcList);
+  // function RpcList(const AContext: TWDIpcContext; AParams: TJSONData): TJSONData;
   // AContext: SessionId, UserName, UserId, FormClass, IsAdmin
-WD.Broadcast('pedidos.mudou');                   // or SendToSession(SessionId, ...)
+WD.Broadcast('orders.changed');                   // or SendToSession(SessionId, ...)
 
 // form
-J := WDSession.Call('pedidos.listar');           // the result is yours to free
+J := WDSession.Call('orders.list');           // the result is yours to free
 WDSession.OnEvent := @SessionEvent;              // events from the server
 ```
 
 Closing the form ends the session (logout). Dialogs and other forms it opens
 appear in the same session: place them over the main form
 (`Position := poMainFormCenter`), as there is no window manager to move them.
-See `demo/upedidos.pas` and `docs/ARCHITECTURE.md` §10.
+See `demo/uorders.pas` and `docs/ARCHITECTURE.md` §10.
 
 ## Resolution
 
@@ -182,7 +182,7 @@ and deletes their runtime directories.
 - **Admin**: `GET /api/sessions` and `POST /api/sessions/close` (token of an
   `IsAdmin` user); in code: `Sessions`, `CloseSession`, `LaunchInSession`.
 - **Extra routes**: `OnHTTPRequest`.
-- **Forms of the application**: `/tela/<class>` + `RegisterMethod`,
+- **Forms of the application**: `/screen/<class>` + `RegisterMethod`,
   `SendToSession`, `Broadcast` (see above).
 - **Prepared (TODO)**: `TWDAuthInfo.SystemUser` (run the session as another OS
   user), `TWDConnection.CanControl` (view-only), `WD_MSG_POINTER` (remote

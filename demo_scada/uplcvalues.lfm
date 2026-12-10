@@ -1,9 +1,9 @@
-object FormTela: TFormTela
+object FormPLCValues: TFormPLCValues
   Left = 0
   Height = 400
   Top = 0
   Width = 600
-  Caption = 'Valores do CLP'
+  Caption = 'PLC values'
   ClientHeight = 400
   ClientWidth = 600
   LCLVersion = '4.9.0.0'
@@ -15,7 +15,7 @@ object FormTela: TFormTela
     Width = 588
     Align = alTop
     BorderSpacing.Around = 6
-    Caption = 'Usuario'
+    Caption = 'User'
   end
   object LblClock: TLabel
     Left = 24
@@ -66,15 +66,15 @@ object FormTela: TFormTela
     Left = 160
     Height = 37
     Top = 152
-    Width = 100
+    Width = 192
     Enabled = True
     TabOrder = 1
     PLCTag = DMPLC.DBSilos_Silos_1_CodERP2
   end
   object Panel1: TPanel
-    Left = 320
+    Left = 392
     Height = 50
-    Top = 128
+    Top = 144
     Width = 170
     Caption = 'Panel1'
     ParentBackground = False
@@ -106,7 +106,7 @@ object FormTela: TFormTela
         IncludeValue2 = False
         ZoneType = ztEqual
         DefaultZone = False
-        ZoneResult = clYellow
+        ZoneResult = clBlue
       end    
       item
         Value1 = 1
@@ -115,7 +115,7 @@ object FormTela: TFormTela
         IncludeValue2 = False
         ZoneType = ztEqual
         DefaultZone = False
-        ZoneResult = clLime
+        ZoneResult = clRed
       end>
     AffectedObjects = <    
       item

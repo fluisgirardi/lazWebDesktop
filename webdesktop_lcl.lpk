@@ -16,7 +16,7 @@
         </SyntaxOptions>
       </Parsing>
     </CompilerOptions>
-    <Description Value="WebDesktop: telas da propria aplicacao LCL em sessoes separadas (/tela/&lt;classe&gt;)."/>
+    <Description Value="WebDesktop: telas da propria aplicacao LCL em sessoes separadas (/screen/&lt;classe&gt;)."/>
     <License Value="Modified LGPL"/>
     <Version Major="0" Minor="1"/>
     <Files>

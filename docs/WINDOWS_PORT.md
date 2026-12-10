@@ -490,7 +490,7 @@ Code-sign the binaries and document it for customers.
   the main app logs that user out; killing the server (Task Manager) kills
   all session processes; restarting the server cleans the runtime dirs.
 
-### M4 — Option A: forms at `/tela/<class>` + IPC — DONE on Linux (2026-12-07)
+### M4 — Option A: forms at `/screen/<class>` + IPC — DONE on Linux (2026-12-07)
 Design and implementation: ARCHITECTURE §10. To do on Windows:
 - build `webdesktop_lcl.lpk` and the LCL demo; run `tests/test_ipc.pas`
   (no display needed) and `tests/formtest.py` (needs the master activated

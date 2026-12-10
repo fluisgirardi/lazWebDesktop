@@ -1,4 +1,4 @@
-"""End-to-end test of /tela/<class> sessions + master<->form IPC (Linux).
+"""End-to-end test of /screen/<class> sessions + master<->form IPC (Linux).
 
 Needs: pip install websocket-client zstandard numpy pillow
 Run the LCL demo as the master, activated without a click, e.g.:
@@ -6,10 +6,10 @@ Run the LCL demo as the master, activated without a click, e.g.:
     DISPLAY=:150 WD_AUTOSTART=1 WD_HTTP=18380 WD_WSPORT=18381 demo/webdesktopdemo &
     WD_HTTP=18380 WD_WSPORT=18381 python3 tests/formtest.py [outdir]
 
-Checks: /tela/TFormPedidos is served (with <base>), unknown classes are 404 /
+Checks: /screen/TFormOrders is served (with <base>), unknown classes are 404 /
 refused, ana and bruno get separate sessions showing the form, ana adds an
 order (typed in the form, stored in the master's memory) and bruno's form
-refreshes through the broadcast, the form follows a resize, and its "Fechar"
+refreshes through the broadcast, the form follows a resize, and its "Close"
 button ends the session with logout. Screenshots go to outdir (PNG).
 """
 import json, os, struct, sys, time, urllib.error, urllib.parse, urllib.request
@@ -98,23 +98,23 @@ class Viewer:
             self.ws.send(f'k {ord(ch)} 0')
 
 
-code, body = get('/tela/TFormPedidos')
-check('/tela/TFormPedidos served with <base>', code == 200 and b'<base href="../">' in body)
-check('/tela/TNaoExiste is 404', get('/tela/TNaoExiste')[0] == 404)
+code, body = get('/screen/TFormOrders')
+check('/screen/TFormOrders served with <base>', code == 200 and b'<base href="../">' in body)
+check('/screen/TDoesNotExist is 404', get('/screen/TDoesNotExist')[0] == 404)
 
 ana_tok, bruno_tok = login('ana'), login('bruno')
 
-v = Viewer(ana_tok, 900, 600, 'TNaoExiste')
+v = Viewer(ana_tok, 900, 600, 'TDoesNotExist')
 v.pump(3)
 check('unknown class refused on the WebSocket', any(m.get('t') == 'error' for m in v.ctl), v.ctl)
 
-ana = Viewer(ana_tok, 900, 600, 'TFormPedidos')
-bruno = Viewer(bruno_tok, 800, 500, 'TFormPedidos')
+ana = Viewer(ana_tok, 900, 600, 'TFormOrders')
+bruno = Viewer(bruno_tok, 800, 500, 'TFormOrders')
 ana.pump(8)
 bruno.pump(1)
 ha, hb = ana.hello(), bruno.hello()
-check('ana hello with form', ha and ha.get('form') == 'TFormPedidos', ha)
-check('bruno hello with form', hb and hb.get('form') == 'TFormPedidos', hb)
+check('ana hello with form', ha and ha.get('form') == 'TFormOrders', ha)
+check('bruno hello with form', hb and hb.get('form') == 'TFormOrders', hb)
 check('separate sessions', ha and hb and ha['session'] != hb['session'] and ha['display'] != hb['display'])
 check('ana keyframe 900x600', (900, 600) in ana.keys, ana.keys)
 ana.save('form_ana_1.png')
@@ -123,7 +123,7 @@ bruno.save('form_bruno_1.png')
 # type an order in ana's form: the edit is at the bottom left, Enter = Adicionar
 ana.click(150, 600 - 24)
 ana.pump(0.5)
-ana.type('pedido-da-ana')
+ana.type('order-from-ana')
 ana.ws.send('k 65293 1')
 ana.ws.send('k 65293 0')
 bruno.deltas = 0
@@ -138,11 +138,11 @@ ana.pump(3)
 check('resize -> keyframe 1000x700', (1000, 700) in ana.keys, ana.keys[-3:])
 ana.save('form_ana_3_resized.png')
 
-# "Fechar" (bottom right) closes the main form -> session ends with logout
+# "Close" (bottom right) closes the main form -> session ends with logout
 ana.click(1000 - 6 - 48, 700 - 24)
 ana.pump(5)
 bye = next((m for m in ana.ctl if m.get('t') == 'bye'), None)
-check('Fechar -> bye with logout', bye and bye.get('logout') is True, bye)
+check('Close -> bye with logout', bye and bye.get('logout') is True, bye)
 bruno.pump(1)
 check('bruno session still alive', not any(m.get('t') == 'bye' for m in bruno.ctl))
 

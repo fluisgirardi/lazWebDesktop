@@ -5,7 +5,7 @@ unit WebDesktopServer;
   login and session management.
 
   Forms of the application itself (LCL masters): register them with
-  wd_sessionapp.WDRegisterSessionForm(TPedidosForm); http://host/tela/TPedidosForm
+  wd_sessionapp.WDRegisterSessionForm(TFormOrders); http://host/screen/TFormOrders
   then opens a session of its own where this executable shows only that
   form (wd_lclsession.WDRunSessionForm in the .lpr). The form talks to the
   master through RegisterMethod / SendToSession / Broadcast (wd_ipc).
@@ -167,7 +167,7 @@ type
     function CloseSession(const ASessionId: String; const AReason: String = ''): Boolean;
     function LaunchInSession(const ASessionId, ACommandLine: String): Boolean;
 
-    { ---- /tela/<class> sessions: master <-> session process (wd_ipc) ----
+    { ---- /screen/<class> sessions: master <-> session process (wd_ipc) ----
       Methods may be registered before or after activation. Handlers run on
       the main thread; AContext says which session/user is calling. }
     procedure RegisterMethod(const AName: String; AHandler: TWDRemoteMethod);
@@ -577,14 +577,14 @@ begin
     OnLog := @MgrLog;
     OnSessionEvent := @MgrSessionEvent;
   end;
-  // forms of this executable (/tela/<class>) need the IPC with their process
+  // forms of this executable (/screen/<class>) need the IPC with their process
   if WDSessionFormCount > 0 then begin
     if FIpc.Start(0) then begin
       FSessions.Ipc := FIpc;
       MgrLog(Format('Telas exportadas: %d (IPC em 127.0.0.1:%d)',
         [WDSessionFormCount, FIpc.Port]));
     end else
-      MgrLog('AVISO: falha ao iniciar o IPC: /tela/<classe> indisponivel');
+      MgrLog('AVISO: falha ao iniciar o IPC: /screen/<classe> indisponivel');
   end;
 
   FWS := TsyWebSocketServer.Create(FWebSocketPort);
@@ -1003,8 +1003,8 @@ begin
 
   // a form of this executable in a session of its own: the same client page,
   // with a <base> so its relative URLs still point at the root
-  else if (ARequest.Method = 'GET') and (Copy(Path, 1, 6) = '/tela/') then begin
-    if Assigned(FSessions.Ipc) and (WDFindSessionForm(Copy(Path, 7, MaxInt)) <> nil) and
+  else if (ARequest.Method = 'GET') and (Copy(Path, 1, 8) = '/screen/') then begin
+    if Assigned(FSessions.Ipc) and (WDFindSessionForm(Copy(Path, 9, MaxInt)) <> nil) and
        ServeFile('/index.html', AResponse) then begin
       AResponse.Content := StringReplace(AResponse.Content, '<head>',
         '<head><base href="../">', []);

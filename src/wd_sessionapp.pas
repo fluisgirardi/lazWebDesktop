@@ -1,10 +1,10 @@
 unit wd_sessionapp;
 
-{ Forms served at /tela/<class> ("self-process" sessions, option A in
+{ Forms served at /screen/<class> ("self-process" sessions, option A in
   docs/ARCHITECTURE.md §10) — the parts that need no LCL.
 
   The same executable plays two roles:
-  - master: hosts TWebDesktopServer. Opening http://host/tela/TPedidosForm
+  - master: hosts TWebDesktopServer. Opening http://host/screen/TFormOrders
     creates a session of its own, and the server starts THIS executable
     inside that session's desktop with the class name and an IPC address in
     its environment;
@@ -71,14 +71,14 @@ type
     property OnDisconnect: TNotifyEvent read GetOnDisconnect write SetOnDisconnect;
   end;
 
-{ Registers a form class that may be opened at /tela/<ClassName>. AClass is
+{ Registers a form class that may be opened at /screen/<ClassName>. AClass is
   a TFormClass (kept as TClass so this unit doesn't need the LCL). }
 procedure WDRegisterSessionForm(AClass: TClass);
 { Case-insensitive; nil when not registered. }
 function WDFindSessionForm(const AClassName: String): TClass;
 function WDSessionFormCount: Integer;
 
-{ True in a process started by the master to show a /tela/<class> form. }
+{ True in a process started by the master to show a /screen/<class> form. }
 function WDIsSessionProcess: Boolean;
 { The session (only meaningful when WDIsSessionProcess). }
 function WDSession: TWDSessionClient;

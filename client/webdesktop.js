@@ -29,8 +29,8 @@
   const urlH = parseInt(qs.get('h') || qs.get('height'), 10);
   const urlSize = urlW > 0 && urlH > 0 ? { w: urlW, h: urlH } : null;
   let sessionResize = false, resizeTimer = 0, sessionUser = '';
-  // /tela/<class>: a form of the server application in a session of its own
-  const formMatch = /\/tela\/([A-Za-z_][A-Za-z0-9_]*)$/.exec(location.pathname);
+  // /screen/<class>: a form of the server application in a session of its own
+  const formMatch = /\/screen\/([A-Za-z_][A-Za-z0-9_]*)$/.exec(location.pathname);
   const formClass = formMatch ? formMatch[1] : '';
   function wantedSize() {
     if (urlSize) return urlSize;

@@ -48,10 +48,10 @@ type
   private
     FServer: TWebDesktopServer;
     FUsers: TWDUserListAuthenticator;
-    FPedidos: TStringList;  // data kept in the master's memory, used by /tela/TFormPedidos
+    FOrders: TStringList;  // data kept in the master's memory, used by /screen/TFormOrders
     procedure AutoStart(Data: PtrInt);
-    function RpcListar(const AContext: TWDIpcContext; AParams: TJSONData): TJSONData;
-    function RpcAdicionar(const AContext: TWDIpcContext; AParams: TJSONData): TJSONData;
+    function RpcList(const AContext: TWDIpcContext; AParams: TJSONData): TJSONData;
+    function RpcAdd(const AContext: TWDIpcContext; AParams: TJSONData): TJSONData;
     procedure ServerLog(Sender: TObject; const Msg: String);
     procedure ServerSessionEvent(Sender: TObject; Kind: TWDSessionEventKind;
       const Info: TWDSessionInfo);
@@ -67,9 +67,9 @@ implementation
 
 const
   StateNames: array[TWDSessionState] of String =
-    ('iniciando', 'ativa', 'falhou', 'encerrada');
+    ('starting', 'active', 'failed', 'closed');
   EventNames: array[TWDSessionEventKind] of String =
-    ('iniciada', 'falhou', 'encerrada', 'cliente conectou', 'cliente saiu');
+    ('started', 'failed', 'closed', 'client connected', 'client left');
 
 { TFormMain }
 
@@ -92,14 +92,14 @@ begin
   FServer.OnSessionEvent := @ServerSessionEvent;
   // the .lfm holds the Linux defaults
   {$IFDEF WINDOWS}
-  EdCommand.Text := 'conhost.exe cmd.exe';  // run directly, no shell
+  EdCommand.OrderText := 'conhost.exe cmd.exe';  // run directly, no shell
   {$ENDIF}
-  ChkHome.Hint := 'HOME de cada usuario em ' + UserHomesBase + PathDelim + '<usuario>';
-  // methods called by the exported form (upedidos, /tela/TFormPedidos)
-  FPedidos := TStringList.Create;
-  FPedidos.Add('Pedido de exemplo');
-  FServer.RegisterMethod('pedidos.listar', @RpcListar);
-  FServer.RegisterMethod('pedidos.adicionar', @RpcAdicionar);
+  ChkHome.Hint := 'HOME of each user in ' + UserHomesBase + PathDelim + '<user>';
+  // methods called by the exported form (uorders, /screen/TFormOrders)
+  FOrders := TStringList.Create;
+  FOrders.Add('Sample order');
+  FServer.RegisterMethod('orders.list', @RpcList);
+  FServer.RegisterMethod('orders.add', @RpcAdd);
   // tests: WD_AUTOSTART=1 [WD_HTTP=.. WD_WSPORT=..] activates without a click
   if GetEnvironmentVariable('WD_AUTOSTART') = '1' then
     Application.QueueAsyncCall(@AutoStart, 0);
@@ -115,31 +115,31 @@ end;
 procedure TFormMain.FormDestroy(Sender: TObject);
 begin
   FServer.Active := False;
-  FPedidos.Free;
+  FOrders.Free;
 end;
 
-function TFormMain.RpcListar(const AContext: TWDIpcContext;
+function TFormMain.RpcList(const AContext: TWDIpcContext;
   AParams: TJSONData): TJSONData;
 var
   A: TJSONArray;
   i: Integer;
 begin
   A := TJSONArray.Create;
-  for i := 0 to FPedidos.Count - 1 do A.Add(FPedidos[i]);
+  for i := 0 to FOrders.Count - 1 do A.Add(FOrders[i]);
   Result := A;
 end;
 
-function TFormMain.RpcAdicionar(const AContext: TWDIpcContext;
+function TFormMain.RpcAdd(const AContext: TWDIpcContext;
   AParams: TJSONData): TJSONData;
 var
-  Texto: String;
+  OrderText: String;
 begin
-  Texto := '';
-  if AParams is TJSONObject then Texto := Trim(TJSONObject(AParams).Get('texto', ''));
-  if Texto = '' then raise Exception.Create('Texto vazio');
-  FPedidos.Add(Format('%s (%s)', [Texto, AContext.UserName]));
-  ServerLog(Self, Format('Pedido de %s: %s', [AContext.UserName, Texto]));
-  FServer.Broadcast('pedidos.mudou');   // every open form reloads
+  OrderText := '';
+  if AParams is TJSONObject then OrderText := Trim(TJSONObject(AParams).Get('text', ''));
+  if OrderText = '' then raise Exception.Create('Empty text');
+  FOrders.Add(Format('%s (%s)', [OrderText, AContext.UserName]));
+  ServerLog(Self, Format('Order from %s: %s', [AContext.UserName, OrderText]));
+  FServer.Broadcast('orders.changed');   // every open form reloads
   Result := nil;
 end;
 
@@ -157,7 +157,7 @@ begin
     finally
       Screen.Cursor := crDefault;
     end;
-    BtnStart.Caption := 'Ativar';
+    BtnStart.Caption := 'Start';
     PanelTop.Enabled := True;
     Exit;
   end;
@@ -187,7 +187,7 @@ begin
     Screen.Cursor := crDefault;
   end;
   if ChkAuth.Checked and (FUsers.Users.Count = 0) then begin
-    ShowMessage('Cadastre ao menos um usuario (usuario:senha).');
+    ShowMessage('Add at least one user (user:password).');
     Exit;
   end;
 
@@ -205,8 +205,8 @@ begin
   else
     FServer.UserHomeBase := '';
   FServer.Active := True;
-  BtnStart.Caption := 'Desativar';
-  ServerLog(Self, Format('Abra http://localhost:%d/ ou http://localhost:%0:d/tela/TFormPedidos',
+  BtnStart.Caption := 'Stop';
+  ServerLog(Self, Format('Open http://localhost:%d/ or http://localhost:%0:d/screen/TFormOrders',
     [FServer.HTTPPort]));
 end;
 
@@ -219,7 +219,7 @@ end;
 procedure TFormMain.ServerSessionEvent(Sender: TObject;
   Kind: TWDSessionEventKind; const Info: TWDSessionInfo);
 begin
-  MemoLog.Lines.Add(Format('  sessao %s (%s, %s): %s',
+  MemoLog.Lines.Add(Format('  session %s (%s, %s): %s',
     [Info.Id, Info.UserName, Info.DisplayName, EventNames[Kind]]));
   TimerSessionsTimer(nil);
 end;
@@ -263,7 +263,7 @@ end;
 procedure TFormMain.MiCloseClick(Sender: TObject);
 begin
   if SelectedSessionId <> '' then
-    FServer.CloseSession(SelectedSessionId, 'Encerrada pelo operador');
+    FServer.CloseSession(SelectedSessionId, 'Closed by the operator');
 end;
 
 procedure TFormMain.MiLaunchClick(Sender: TObject);
@@ -271,9 +271,9 @@ var
   Cmd: String;
 begin
   if SelectedSessionId = '' then Exit;
-  Cmd := InputBox('Executar na sessao', 'Comando:', 'xeyes');
+  Cmd := InputBox('Run in session', 'Command:', 'xeyes');
   if (Cmd <> '') and not FServer.LaunchInSession(SelectedSessionId, Cmd) then
-    ShowMessage('Nao foi possivel executar o comando.');
+    ShowMessage('Could not run the command.');
 end;
 
 procedure TFormMain.MiOpenClick(Sender: TObject);

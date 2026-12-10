@@ -188,12 +188,12 @@ begin
   R := RunCall(A, 'nao.existe', nil, Err);
   Check('unknown method -> error', Pos('desconhecido', Err) > 0, Err);
 
-  Check('SendToSession', Host.Server.SendToSession('s1', 'pedidos.mudou', TJSONObject.Create(['n', 1])));
+  Check('SendToSession', Host.Server.SendToSession('s1', 'orders.changed', TJSONObject.Create(['n', 1])));
   Host.Server.Broadcast('geral');
   Host.Server.SetPeerSize('s1', 1024, 768);
   Pump(300);
   Check('events delivered in order', (SA.Events.Count = 2) and
-    (Pos('pedidos.mudou=', SA.Events[0]) = 1) and (Pos('geral=null', SA.Events[1]) = 1),
+    (Pos('orders.changed=', SA.Events[0]) = 1) and (Pos('geral=null', SA.Events[1]) = 1),
     SA.Events.CommaText);
   Check('$size -> OnResize', (SA.W = 1024) and (SA.H = 768) and (A.Width = 1024));
   Check('SendToSession to an unknown session = False', not Host.Server.SendToSession('zz', 'x'));

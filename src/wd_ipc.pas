@@ -4,7 +4,7 @@ unit wd_ipc;
 
   The master (TWebDesktopServer) runs a TWDIpcServer listening on 127.0.0.1
   (ephemeral port). A session process started by the master (a form served
-  at /tela/<class>) connects with TWDIpcClient using the address, session id
+  at /screen/<class>) connects with TWDIpcClient using the address, session id
   and per-session secret it received in its environment, and then:
     - calls named methods registered on the master (request/response);
     - receives events pushed by the master (SendToSession / Broadcast).
