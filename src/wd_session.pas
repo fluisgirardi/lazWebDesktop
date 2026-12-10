@@ -99,7 +99,8 @@ type
     procedure CaptureLog(const Msg: String);
   public
     constructor Create(AManager: TWDSessionManager; const AAuth: TWDAuthInfo;
-      AReqWidth: Integer = 0; AReqHeight: Integer = 0; const AFormClass: String = '');
+      AReqWidth: Integer = 0; AReqHeight: Integer = 0; const AFormClass: String = '';
+      const ALang: String = '');
     destructor Destroy; override;
     procedure StartAsync;
     procedure AttachClient(Client: TObject);
@@ -107,7 +108,7 @@ type
     procedure HandleInput(Client: TObject; const Ev: TWDInputEvent);
     { ALogout: the client goes back to the login screen and the tokens used in
       this session are revoked (reloading the page doesn't recreate the session). }
-    procedure Shutdown(const AReason: String; ALogout: Boolean = False);
+    procedure Shutdown(const AReason: TWDReason; ALogout: Boolean = False);
     { True when the main program (SessionCommand) has exited. }
     function MainAppExited(out AExitCode: Integer): Boolean;
     function ClientCount: Integer;
@@ -146,7 +147,7 @@ type
     function RegisterConnectionLocked(Handle: TObject): TWDConnection;
     function FindSessionLocked(const AId: String): TWDSession;
     function AcquireSessionLocked(const AInfo: TWDAuthInfo; AReqW, AReqH: Integer;
-      const AForm: String; out Err: String; out ACreated: Boolean): TWDSession;
+      const AForm, ALang: String; out Err: TWDReason; out ACreated: Boolean): TWDSession;
     procedure RemoveAndFree(S: TWDSession);
   public
     // configuration (copied into each new session)
@@ -185,7 +186,11 @@ type
 
     // administration
     function Sessions: TWDSessionInfoArray;
-    function CloseSession(const AId: String; const AReason: String = ''): Boolean;
+    { AReason: text shown in the browser as is ('' = "Session closed",
+      translated by the client) }
+    function CloseSession(const AId: String; const AReason: String = ''): Boolean; overload;
+    function CloseSession(const AId: String; const AReason: TWDReason;
+      const ALogText: String = ''): Boolean; overload;
     function LaunchInSession(const AId, ACommandLine: String): Boolean;
     procedure Housekeep;
     procedure CloseAll;
@@ -234,7 +239,8 @@ end;
 { TWDSession }
 
 constructor TWDSession.Create(AManager: TWDSessionManager; const AAuth: TWDAuthInfo;
-  AReqWidth: Integer; AReqHeight: Integer; const AFormClass: String);
+  AReqWidth: Integer; AReqHeight: Integer; const AFormClass: String;
+  const ALang: String);
 var
   Opts: TWDHostOptions;
   Ctx: TWDIpcContext;
@@ -314,6 +320,8 @@ begin
   FDisplay.ExtraEnv.Values['WEBDESKTOP_USER'] := FAuth.UserName;
   FDisplay.ExtraEnv.Values['WEBDESKTOP_UID'] := FAuth.UserId;
   FDisplay.ExtraEnv.Values['WEBDESKTOP_SESSION'] := FId;
+  // language of the browser that opened the session (e.g. pt-BR)
+  if ALang <> '' then FDisplay.ExtraEnv.Values[WD_ENV_LANG] := ALang;
   if FFormClass <> '' then begin
     // the session process connects back to the master with this secret
     Key := RandomHex(24);
@@ -336,7 +344,7 @@ end;
 
 destructor TWDSession.Destroy;
 begin
-  Shutdown('');
+  Shutdown(WDReason('closed', []));
   FreeAndNil(FDisplay);
   FClients.Free;
   FPending.Free;
@@ -388,7 +396,7 @@ begin
       FState := ssFailed;
       for i := 0 to FPending.Count - 1 do begin
         FManager.FTransport.SendText(TObject(FPending[i]),
-          '{"t":"error","msg":"' + JSONEscape(FFailReason) + '"}');
+          WDErrorJSON(WDReason('start_failed', [FFailReason])));
         FManager.FTransport.CloseClient(TObject(FPending[i]));
       end;
       FPending.Clear;
@@ -452,7 +460,7 @@ begin
     else
       begin
         FManager.FTransport.SendText(Client,
-          '{"t":"error","msg":"' + JSONEscape('Sessao indisponivel: ' + FFailReason) + '"}');
+          WDErrorJSON(WDReason('start_failed', [FFailReason])));
         FManager.FTransport.CloseClient(Client);
         Exit;
       end;
@@ -516,7 +524,7 @@ begin
   if Result then AExitCode := FMainApp.ExitCode;
 end;
 
-procedure TWDSession.Shutdown(const AReason: String; ALogout: Boolean);
+procedure TWDSession.Shutdown(const AReason: TWDReason; ALogout: Boolean);
 var
   i: Integer;
   Msg: String;
@@ -531,8 +539,7 @@ begin
     FCapture.WaitFor;
   end;
   // 2) notify and close clients (under FLock: DetachClient waits, client alive)
-  Msg := '{"t":"bye","reason":"' + JSONEscape(AReason) + '","logout":' +
-    BoolToStr(ALogout, 'true', 'false') + '}';
+  Msg := WDByeJSON(AReason, ALogout);
   if ALogout then
     for i := 0 to FTokens.Count - 1 do
       FManager.FTokens.Revoke(FTokens[i]);
@@ -667,19 +674,19 @@ begin
 end;
 
 function TWDSessionManager.AcquireSessionLocked(const AInfo: TWDAuthInfo;
-  AReqW, AReqH: Integer; const AForm: String; out Err: String;
+  AReqW, AReqH: Integer; const AForm, ALang: String; out Err: TWDReason;
   out ACreated: Boolean): TWDSession;
 var
   i: Integer;
   S: TWDSession;
 begin
-  Err := '';
+  Err := WDCustomReason('');
   Result := nil;
   ACreated := False;
   if AForm <> '' then begin
     // only registered classes, and only when the IPC is running
     if (WDFindSessionForm(AForm) = nil) or (Ipc = nil) or not Ipc.Active then begin
-      Err := 'Tela "' + AForm + '" nao disponivel';
+      Err := WDReason('screen_unavailable', [AForm]);
       Exit;
     end;
   end;
@@ -694,27 +701,24 @@ begin
     end;
 
   if (MaxSessions > 0) and (FSessions.Count >= MaxSessions) then begin
-    Err := 'Limite de sessoes atingido';
+    Err := WDReason('session_limit', []);
     Exit;
   end;
   if WDDesktopHostClass(Backend) = nil then begin
-    Err := 'Backend "' + WDBackendName(WDResolveBackend(Backend)) +
-      '" nao disponivel nesta plataforma';
+    Err := WDReason('backend_unavailable', [WDBackendName(WDResolveBackend(Backend))]);
     Exit;
   end;
   if (WDDesktopHostClass(Backend).MaxInstances > 0) and
      (FSessions.Count >= WDDesktopHostClass(Backend).MaxInstances) then begin
-    Err := Format('O backend "%s" permite apenas %d sessao(oes) ' +
-      '(use SessionPolicy = spShared)',
-      [WDBackendName(WDResolveBackend(Backend)),
-       WDDesktopHostClass(Backend).MaxInstances]);
+    Err := WDReason('backend_max_sessions', [WDBackendName(WDResolveBackend(Backend)),
+      IntToStr(WDDesktopHostClass(Backend).MaxInstances)]);
     Exit;
   end;
   if AForm <> '' then
     Result := TWDSession.Create(Self, AInfo, AReqW, AReqH,
-      WDFindSessionForm(AForm).ClassName)   // canonical spelling
+      WDFindSessionForm(AForm).ClassName, ALang)   // canonical spelling
   else
-    Result := TWDSession.Create(Self, AInfo, AReqW, AReqH);
+    Result := TWDSession.Create(Self, AInfo, AReqW, AReqH, '', ALang);
   ACreated := True;
   FSessions.Add(Result);
   Result.StartAsync;
@@ -747,7 +751,7 @@ var
   C: TWDConnection;
   S: TWDSession;
   Info: TWDAuthInfo;
-  Err: String;
+  Err: TWDReason;
   Attached, Created: Boolean;
 begin
   if not ParseInputMessage(Msg, Ev) then Exit;
@@ -766,7 +770,7 @@ begin
       if Ev.Kind <> ikAuth then Exit;
       if RequireAuth then begin
         if not FTokens.Validate(Ev.Text, Info) then begin
-          FTransport.SendText(Handle, '{"t":"error","auth":true,"msg":"Login expirado ou invalido"}');
+          FTransport.SendText(Handle, WDErrorJSON(WDReason('login_expired', []), True));
           FTransport.CloseClient(Handle);
           Exit;
         end;
@@ -776,9 +780,10 @@ begin
           Info.UserName := AnonymousUser;
         end;
       end;
-      S := AcquireSessionLocked(Info, Ev.A, Ev.B, Ev.Arg, Err, Created);
+      S := AcquireSessionLocked(Info, Ev.A, Ev.B, Ev.Arg, Ev.Lang, Err, Created);
       if S = nil then begin
-        FTransport.SendText(Handle, '{"t":"error","msg":"' + JSONEscape(Err) + '"}');
+        Log(Format('Sessao recusada para "%s": %s', [Info.UserName, Err.Text]));
+        FTransport.SendText(Handle, WDErrorJSON(Err));
         FTransport.CloseClient(Handle);
         Exit;
       end;
@@ -854,6 +859,15 @@ begin
 end;
 
 function TWDSessionManager.CloseSession(const AId: String; const AReason: String): Boolean;
+begin
+  if AReason = '' then
+    Result := CloseSession(AId, WDReason('closed', []))
+  else
+    Result := CloseSession(AId, WDCustomReason(AReason));
+end;
+
+function TWDSessionManager.CloseSession(const AId: String; const AReason: TWDReason;
+  const ALogText: String): Boolean;
 var
   S: TWDSession;
 begin
@@ -869,7 +883,10 @@ begin
   end;
   Result := S <> nil;
   if not Result then Exit;
-  Log(Format('Encerrando sessao %s: %s', [AId, AReason]));
+  if ALogText <> '' then
+    Log(Format('Encerrando sessao %s: %s', [AId, ALogText]))
+  else
+    Log(Format('Encerrando sessao %s: %s', [AId, AReason.Text]));
   S.Shutdown(AReason, True);
   RemoveAndFree(S);
 end;
@@ -891,10 +908,20 @@ procedure TWDSessionManager.Housekeep;
 var
   i: Integer;
   S: TWDSession;
-  ToClose: TStringList;
+  ToClose: TStringList;     // log text (Portuguese) + session
+  Reasons: array of TWDReason;  // what the browser gets, same order
   Now_: QWord;
   Code: Integer;
+
+  procedure Add(S: TWDSession; const ALog: String; const R: TWDReason);
+  begin
+    ToClose.AddObject(ALog, S);
+    SetLength(Reasons, Length(Reasons) + 1);
+    Reasons[High(Reasons)] := R;
+  end;
+
 begin
+  Reasons := nil;
   FTokens.Purge;
   Now_ := GetTickCount64;
   ToClose := TStringList.Create;
@@ -907,18 +934,20 @@ begin
         case S.State of
           ssStarting: Continue;
           ssFailed, ssClosed:
-            if S.ClientCount = 0 then ToClose.AddObject('Falha ao iniciar', S);
+            if S.ClientCount = 0 then
+              Add(S, 'Falha ao iniciar', WDReason('start_failed', [S.FFailReason]));
           ssRunning:
             if not S.Display.Running then begin
               S.FLogoutOnClose := True;
-              ToClose.AddObject('O display da sessao terminou (' +
-                S.Display.DisplayName + ')', S);
+              Add(S, 'O display da sessao terminou (' + S.Display.DisplayName + ')',
+                WDReason('display_ended', [S.Display.DisplayName]));
             end
             else if CloseOnAppExit and S.MainAppExited(Code) then begin
               // only the main program counts: apps opened later (via
               // LaunchInSession or by the user) die with it
               S.FLogoutOnClose := True;
-              ToClose.AddObject(Format('O programa foi encerrado (codigo %d)', [Code]), S);
+              Add(S, Format('O programa foi encerrado (codigo %d)', [Code]),
+                WDReason('app_exited', [IntToStr(Code)]));
             end
             else if S.ClientCount > 0 then
               S.FIdleSince := 0
@@ -926,7 +955,7 @@ begin
               S.FIdleSince := Now_
             else if (DisconnectTimeoutSec >= 0) and
                     (Now_ - S.FIdleSince >= QWord(DisconnectTimeoutSec) * 1000) then
-              ToClose.AddObject('Sessao ociosa', S);
+              Add(S, 'Sessao ociosa', WDReason('idle', []));
         end;
       end;
       for i := 0 to ToClose.Count - 1 do
@@ -938,7 +967,7 @@ begin
       S := TWDSession(ToClose.Objects[i]);
       Log(Format('Encerrando sessao %s: %s', [S.Id, ToClose[i]]));
       // program/X exit = logout; idle/failure is not: the login stays valid
-      S.Shutdown(ToClose[i], S.FLogoutOnClose);
+      S.Shutdown(Reasons[i], S.FLogoutOnClose);
       RemoveAndFree(S);
     end;
   finally
@@ -960,7 +989,7 @@ begin
       LeaveCriticalSection(FLock);
     end;
     for i := 0 to L.Count - 1 do begin
-      TWDSession(L[i]).Shutdown('Servidor encerrado');
+      TWDSession(L[i]).Shutdown(WDReason('server_stopped', []));
       RemoveAndFree(TWDSession(L[i]));
     end;
   finally

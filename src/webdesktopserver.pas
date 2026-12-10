@@ -883,15 +883,15 @@ begin
       Free;
     end;
     if ExtractFileExt(FileName) = '.html' then AResponse.ContentType := 'text/html; charset=utf-8'
-    else if ExtractFileExt(FileName) = '.js' then AResponse.ContentType := 'application/javascript'
+    else if ExtractFileExt(FileName) = '.js' then AResponse.ContentType := 'application/javascript; charset=utf-8'
     else AResponse.ContentType := 'application/octet-stream';
     Exit;
   end;
 
   case FileName of
     'index.html':    Put(WDC_INDEX_HTML, SizeOf(WDC_INDEX_HTML), 'text/html; charset=utf-8');
-    'webdesktop.js': Put(WDC_WEBDESKTOP_JS, SizeOf(WDC_WEBDESKTOP_JS), 'application/javascript');
-    'fzstd.js':      Put(WDC_FZSTD_JS, SizeOf(WDC_FZSTD_JS), 'application/javascript');
+    'webdesktop.js': Put(WDC_WEBDESKTOP_JS, SizeOf(WDC_WEBDESKTOP_JS), 'application/javascript; charset=utf-8');
+    'fzstd.js':      Put(WDC_FZSTD_JS, SizeOf(WDC_FZSTD_JS), 'application/javascript; charset=utf-8');
   else
     Result := False;
   end;
@@ -928,7 +928,7 @@ var
   function RequireAdmin: Boolean;
   begin
     Result := FTokens.Validate(BearerToken, Info) and Info.IsAdmin;
-    if not Result then Json(403, '{"error":"Acesso negado"}');
+    if not Result then Json(403, WDHttpErrorJSON(WDReason('access_denied', [])));
   end;
 
 begin
@@ -952,7 +952,7 @@ begin
 
   else if (Path = '/api/login') and (ARequest.Method = 'POST') then begin
     if LoginBlocked(IP) then begin
-      Json(429, '{"error":"Muitas tentativas. Aguarde alguns segundos."}');
+      Json(429, WDHttpErrorJSON(WDReason('too_many_attempts', [])));
       Exit;
     end;
     User := ARequest.ContentFields.Values['user'];
@@ -966,7 +966,7 @@ begin
     end else begin
       LoginFailed(IP);
       MgrLog(Format('Login recusado para "%s" (%s)', [User, IP]));
-      Json(401, '{"error":"Usuario ou senha invalidos"}');
+      Json(401, WDHttpErrorJSON(WDReason('bad_login', [])));
     end;
   end
 
@@ -995,10 +995,11 @@ begin
 
   else if (Path = '/api/sessions/close') and (ARequest.Method = 'POST') then begin
     if not RequireAdmin then Exit;
-    if FSessions.CloseSession(ARequest.ContentFields.Values['id'], 'Encerrada pelo administrador') then
+    if FSessions.CloseSession(ARequest.ContentFields.Values['id'],
+         WDReason('closed_by_admin', []), 'Encerrada pelo administrador') then
       Json(200, '{}')
     else
-      Json(404, '{"error":"Sessao nao encontrada"}');
+      Json(404, WDHttpErrorJSON(WDReason('session_not_found', [])));
   end
 
   // a form of this executable in a session of its own: the same client page,

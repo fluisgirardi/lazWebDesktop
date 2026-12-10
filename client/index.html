@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-br">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -40,21 +40,21 @@
 <div id="screen"><canvas id="cv" class="fit" tabindex="0" width="1" height="1"></canvas></div>
 
 <div id="bar">
-  <span id="status">desconectado</span>
-  <button id="btnScale" title="Alternar ajuste a janela / 1:1">Ajustar</button>
-  <button id="btnFull" title="Tela cheia">Tela cheia</button>
-  <button id="btnPin" title="Fixar barra">Fixar</button>
-  <button id="btnLogout" title="Sair" hidden>Sair</button>
+  <span id="status" data-i18n="disconnected">disconnected</span>
+  <button id="btnScale" data-i18n="fit" data-i18n-title="fit_title" title="Toggle fit to window / 1:1">Fit</button>
+  <button id="btnFull" data-i18n="fullscreen" data-i18n-title="fullscreen" title="Full screen">Full screen</button>
+  <button id="btnPin" data-i18n="pin" data-i18n-title="pin_title" title="Pin the bar">Pin</button>
+  <button id="btnLogout" data-i18n="logout" data-i18n-title="logout" title="Log out" hidden>Log out</button>
 </div>
 
 <div id="overlay" hidden>
   <form id="login" class="card" hidden autocomplete="on">
-    <h1>Entrar no desktop remoto</h1>
-    <label for="user">Usuario</label>
+    <h1 data-i18n="login_title">Sign in to the remote desktop</h1>
+    <label for="user" data-i18n="user">User</label>
     <input id="user" name="user" autocomplete="username" required>
-    <label for="pass">Senha</label>
+    <label for="pass" data-i18n="password">Password</label>
     <input id="pass" name="password" type="password" autocomplete="current-password">
-    <button type="submit">Entrar</button>
+    <button type="submit" data-i18n="sign_in">Sign in</button>
     <div class="err" id="loginErr"></div>
   </form>
   <div id="msg" class="card" hidden></div>

@@ -30,6 +30,9 @@ const
   WD_ENV_IPC_KEY = 'WEBDESKTOP_IPC_KEY';
   WD_ENV_WIDTH   = 'WEBDESKTOP_WIDTH';
   WD_ENV_HEIGHT  = 'WEBDESKTOP_HEIGHT';
+  { language of the browser that opened the session (BCP 47, e.g. pt-BR;
+    unset when unknown); set in every session, desktop or form }
+  WD_ENV_LANG    = 'WEBDESKTOP_LANG';
 
 type
   { The running session, seen from the session process. }
@@ -61,6 +64,9 @@ type
     function UserId: String;
     function SessionId: String;
     function FormClassName: String;
+    { Language of the browser that opened the session (BCP 47, e.g. pt-BR;
+      '' = unknown), e.g. to choose the .po of LCLTranslator. }
+    function Language: String;
     property LastError: String read FError;
     { Current desktop size (follows the browser window). }
     property Width: Integer read GetWidth;
@@ -196,6 +202,11 @@ function TWDSessionClient.GetWidth: Integer;
 begin
   Result := FIpc.Width;
   if Result <= 0 then Result := StrToIntDef(GetEnvironmentVariable(WD_ENV_WIDTH), 0);
+end;
+
+function TWDSessionClient.Language: String;
+begin
+  Result := GetEnvironmentVariable(WD_ENV_LANG);
 end;
 
 function TWDSessionClient.GetHeight: Integer;

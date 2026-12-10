@@ -7,6 +7,88 @@
   const FLAG_ZSTD = 1;
 
   const $ = id => document.getElementById(id);
+
+  // ------------------------------------------------------------- i18n
+  // The language comes from ?lang=xx or from the browser's preferences;
+  // texts missing in it fall back to English. Server messages carry a code
+  // (+ args, {0} {1}); an unknown code shows the server's English text.
+  const I18N = {
+    en: {
+      disconnected: 'disconnected', connecting: 'connecting...',
+      reconnecting: 'reconnecting...', closed: 'closed',
+      fit: 'Fit', fit_title: 'Toggle fit to window / 1:1', fullscreen: 'Full screen',
+      pin: 'Pin', pin_title: 'Pin the bar', logout: 'Log out',
+      login_title: 'Sign in to the remote desktop', user: 'User', password: 'Password',
+      sign_in: 'Sign in', login_failed: 'Login failed',
+      starting: 'Starting session...', session_closed: 'Session closed',
+      click_restart: '{0} - click to start again',
+      server_unavailable: 'Server unavailable',
+      // codes sent by the server (wd_protocol.pas, ReasonTexts)
+      bad_login: 'Invalid user name or password',
+      too_many_attempts: 'Too many attempts. Wait a few seconds.',
+      access_denied: 'Access denied',
+      session_not_found: 'Session not found',
+      login_expired: 'Login expired or invalid',
+      screen_unavailable: 'Screen "{0}" is not available',
+      session_limit: 'Session limit reached',
+      backend_unavailable: 'Backend "{0}" is not available on this platform',
+      backend_max_sessions: 'The backend "{0}" allows only {1} session(s) (use SessionPolicy = spShared)',
+      start_failed: 'The session could not be started: {0}',
+      display_ended: 'The session display ended ({0})',
+      app_exited: 'The program ended (exit code {0})',
+      idle: 'Session closed after being idle',
+      server_stopped: 'Server stopped',
+      closed_by_admin: 'Closed by the administrator',
+    },
+    pt: {
+      disconnected: 'desconectado', connecting: 'conectando...',
+      reconnecting: 'reconectando...', closed: 'encerrada',
+      fit: 'Ajustar', fit_title: 'Alternar ajuste à janela / 1:1', fullscreen: 'Tela cheia',
+      pin: 'Fixar', pin_title: 'Fixar barra', logout: 'Sair',
+      login_title: 'Entrar no desktop remoto', user: 'Usuário', password: 'Senha',
+      sign_in: 'Entrar', login_failed: 'Falha no login',
+      starting: 'Iniciando sessão...', session_closed: 'Sessão encerrada',
+      click_restart: '{0} - clique para iniciar novamente',
+      server_unavailable: 'Servidor indisponível',
+      bad_login: 'Usuário ou senha inválidos',
+      too_many_attempts: 'Muitas tentativas. Aguarde alguns segundos.',
+      access_denied: 'Acesso negado',
+      session_not_found: 'Sessão não encontrada',
+      login_expired: 'Login expirado ou inválido',
+      screen_unavailable: 'Tela "{0}" não disponível',
+      session_limit: 'Limite de sessões atingido',
+      backend_unavailable: 'Backend "{0}" não disponível nesta plataforma',
+      backend_max_sessions: 'O backend "{0}" permite apenas {1} sessão(ões) (use SessionPolicy = spShared)',
+      start_failed: 'Não foi possível iniciar a sessão: {0}',
+      display_ended: 'O display da sessão terminou ({0})',
+      app_exited: 'O programa foi encerrado (código {0})',
+      idle: 'Sessão encerrada por inatividade',
+      server_stopped: 'Servidor encerrado',
+      closed_by_admin: 'Encerrada pelo administrador',
+    },
+  };
+  const qsLang = new URLSearchParams(location.search).get('lang');
+  const prefs = (qsLang ? [qsLang] : []).concat(navigator.languages || [navigator.language || 'en']);
+  const langTag = prefs.find(l => l && I18N[l.toLowerCase().split('-')[0]]) || 'en';
+  const lang = langTag.toLowerCase().split('-')[0];
+  // tag sent to the server (WEBDESKTOP_LANG of the session programs)
+  const browserLang = ((qsLang || (navigator.languages || [])[0] || navigator.language || '')
+    .match(/^[A-Za-z0-9-]{1,35}$/) || [''])[0];
+  function fmt(t, args) {
+    return t.replace(/\{(\d+)\}/g, (all, i) => (args && args[i] !== undefined) ? args[i] : all);
+  }
+  function tr(key, args) {
+    const t = (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+    return fmt(t, args);
+  }
+  // text of a server message: its code translated, else the server's text
+  function serverText(code, args, text, fallbackKey) {
+    if (code && (I18N[lang][code] || I18N.en[code])) return tr(code, args);
+    return text || tr(fallbackKey);
+  }
+  document.documentElement.lang = langTag;
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = tr(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = tr(el.dataset.i18nTitle); });
   const cv = $('cv');
   const ctx = cv.getContext('2d', { alpha: false });
 
@@ -71,7 +153,7 @@
 
   $('btnScale').onclick = () => {
     cv.classList.toggle('fit');
-    $('btnScale').textContent = cv.classList.contains('fit') ? 'Ajustar' : '1:1';
+    $('btnScale').textContent = cv.classList.contains('fit') ? tr('fit') : '1:1';
     cv.focus();
   };
   $('btnFull').onclick = () => {
@@ -98,11 +180,11 @@
         body: new URLSearchParams({ user: $('user').value, password: $('pass').value }),
       });
       const j = await r.json();
-      if (!r.ok || !j.token) throw new Error(j.error || 'Falha no login');
+      if (!r.ok || !j.token) throw new Error(serverText(j.code, [], j.error, 'login_failed'));
       token = j.token;
       sessionStorage.setItem('wd_token', token);
       $('pass').value = '';
-      showMessage('Iniciando sessao...');
+      showMessage(tr('starting'));
       connect();
     } catch (e) {
       $('loginErr').textContent = e.message;
@@ -120,12 +202,14 @@
     clearTimeout(retryTimer);
     wantClose = false;
     synced = false;
-    setStatus('conectando...', '#e0b040');
+    setStatus(tr('connecting'), '#e0b040');
     ws = new WebSocket(wsUrl());
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
       const s = wantedSize();
-      ws.send(`a ${token || '-'} ${s.w} ${s.h}` + (formClass ? ` ${formClass}` : ''));
+      // a <token> <w> <h> <form|-> <lang>
+      ws.send(`a ${token || '-'} ${s.w} ${s.h} ${formClass || '-'}` +
+        (browserLang ? ` ${browserLang}` : ''));
       clearInterval(pingTimer);
       pingTimer = setInterval(() => send('p'), 20000);
     };
@@ -138,7 +222,7 @@
       releaseAllKeys(false);
       ws = null;
       if (wantClose) return;
-      setStatus('reconectando...', '#d05050');
+      setStatus(tr('reconnecting'), '#d05050');
       retryTimer = setTimeout(connect, retryDelay);
       retryDelay = Math.min(retryDelay * 2, 8000);
     };
@@ -158,28 +242,32 @@
         $('btnLogout').hidden = !cfg.auth;
         hideOverlay();
         break;
-      case 'error':
+      case 'error': {
         wantClose = true;
+        const text = serverText(m.code, m.args, m.msg, 'session_closed');
         if (m.auth) {
           token = '';
           sessionStorage.removeItem('wd_token');
-          showLogin(m.msg);
-        } else showMessage(m.msg);
+          showLogin(text);
+        } else showMessage(text);
         break;
-      case 'bye':
+      }
+      case 'bye': {
         wantClose = true;
-        setStatus('encerrada', '#888');
+        setStatus(tr('closed'), '#888');
+        const reason = serverText(m.code, m.args, m.reason, 'session_closed');
         if (m.logout && cfg.auth) {
           // main program exited: logout (login revoked on the server)
           token = '';
           sessionStorage.removeItem('wd_token');
-          showLogin(m.reason || 'Sessao encerrada');
+          showLogin(reason);
         } else if (m.logout) {
           // no authentication: offer to start a new session
-          showMessage((m.reason || 'Sessao encerrada') + ' - clique para iniciar novamente');
-          $('msg').onclick = () => { $('msg').onclick = null; showMessage('Iniciando sessao...'); connect(); };
-        } else showMessage(m.reason || 'Sessao encerrada');
+          showMessage(tr('click_restart', [reason]));
+          $('msg').onclick = () => { $('msg').onclick = null; showMessage(tr('starting')); connect(); };
+        } else showMessage(reason);
         break;
+      }
     }
   }
 
@@ -364,7 +452,7 @@
     try {
       cfg = await (await fetch('api/config')).json();
     } catch (e) {
-      showMessage('Servidor indisponivel');
+      showMessage(tr('server_unavailable'));
       return;
     }
     document.title = cfg.title || document.title;

@@ -114,6 +114,30 @@ appear in the same session: place them over the main form
 (`Position := poMainFormCenter`), as there is no window manager to move them.
 See `demo/uorders.pas` and `docs/ARCHITECTURE.md` §10.
 
+## Languages of the web client
+
+The page follows the browser's language (`navigator.languages`; `?lang=pt`
+forces one). It ships English and Portuguese; any other language gets
+English. To add one, add a table to `I18N` in `client/webdesktop.js` and run
+`sh tools/gen_client_inc.sh`.
+
+Messages from the server (login errors, session refused, session ended) carry
+a code that the client translates, plus the text in English, which is shown
+when the client doesn't know the code:
+
+```
+{"t":"bye","code":"app_exited","args":["0"],"reason":"The program ended (exit code 0)","logout":true}
+```
+
+`CloseSession(Id, 'text')` sends your text as is (no code); with no text the
+client shows its own "Session closed". Details that come from the backends
+(why a session failed to start) and the server log are not translated.
+
+The browser's language also reaches the session programs as
+`WEBDESKTOP_LANG` (e.g. `pt-BR`, unset if unknown); in an exported form,
+`WDSession.Language` returns it, e.g. to choose the `.po` of
+`LCLTranslator`.
+
 ## Resolution
 
 `ResolutionMode` decides who chooses the desktop resolution:

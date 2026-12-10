@@ -363,6 +363,24 @@ at another PLC. Checked 2026-12-09 with a fake PLC (no S7 answer) on
 connection in 15 s came from the master process, and the sessions exit by
 themselves a few seconds after the master is killed.
 
+## 10b. Client languages (2026-12-09)
+
+- The client (`client/webdesktop.js`, table `I18N`, en + pt) picks the
+  language from `?lang=` or `navigator.languages`, fills the elements marked
+  `data-i18n` / `data-i18n-title` in `index.html`, and falls back to English.
+- Server → browser messages carry `code` + `args` (placeholders `{0}`, `{1}`)
+  and the English text (`msg` / `reason`; HTTP API: `{"error","code"}`). The
+  codes and English texts are the table `ReasonTexts` in `wd_protocol.pas`;
+  the client has the same keys. User's rule: **a message whose language the
+  server doesn't know goes in English** (the client shows that text when it
+  doesn't know the code). `TWDReason` / `WDReason` / `WDCustomReason`;
+  `TWDSession.Shutdown` takes a `TWDReason`.
+- Not translated: backend error details (the arg of `start_failed`, still in
+  Portuguese) and the server log (Portuguese).
+- The client sends its language in `a <token> <w> <h> <form|-> <lang>`; the
+  session gets `WEBDESKTOP_LANG` (`WD_ENV_LANG`, `WDSession.Language`). Old
+  clients (`a <token> w h [form]`) still work.
+
 ## 11. How things were tested on Linux
 
 - `tests/test_simd.pas` (SIMD vs scalar, at -O1/-O2/-O3) and

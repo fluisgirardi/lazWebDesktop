@@ -43,8 +43,9 @@ implementation
 
 procedure TFormOrders.FormCreate(Sender: TObject);
 begin
-  LblUser.Caption := Format('User: %s (uid %s) - session %s',
-    [WDSession.UserName, WDSession.UserId, WDSession.SessionId]);
+  // Language: the browser's (e.g. pt-BR), to pick a translation of the form
+  LblUser.Caption := Format('User: %s (uid %s) - session %s - language: %s',
+    [WDSession.UserName, WDSession.UserId, WDSession.SessionId, WDSession.Language]);
   if WDSession.Connected then begin
     WDSession.OnEvent := @SessionEvent;
     Reload;

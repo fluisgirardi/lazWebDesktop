@@ -10,7 +10,9 @@ Checks: /screen/TFormOrders is served (with <base>), unknown classes are 404 /
 refused, ana and bruno get separate sessions showing the form, ana adds an
 order (typed in the form, stored in the master's memory) and bruno's form
 refreshes through the broadcast, the form follows a resize, and its "Close"
-button ends the session with logout. Screenshots go to outdir (PNG).
+button ends the session with logout; server messages carry a code + English
+text, and the browser language reaches the form (WEBDESKTOP_LANG, shown in
+its top label). Screenshots go to outdir (PNG).
 """
 import json, os, struct, sys, time, urllib.error, urllib.parse, urllib.request
 
@@ -45,9 +47,9 @@ def login(user):
 
 
 class Viewer:
-    def __init__(self, token, w, h, form):
+    def __init__(self, token, w, h, form, lang=''):
         self.ws = websocket.create_connection(WSURL, timeout=15)
-        self.ws.send(f'a {token} {w} {h} {form}'.strip())
+        self.ws.send(f'a {token} {w} {h} {form or "-"} {lang}'.strip())
         self.img = None
         self.ctl = []
         self.deltas = 0
@@ -102,13 +104,31 @@ code, body = get('/screen/TFormOrders')
 check('/screen/TFormOrders served with <base>', code == 200 and b'<base href="../">' in body)
 check('/screen/TDoesNotExist is 404', get('/screen/TDoesNotExist')[0] == 404)
 
+# HTTP errors: English text + code
+try:
+    urllib.request.urlopen(HTTP + '/api/login',
+                           data=urllib.parse.urlencode({'user': 'ana', 'password': 'x'}).encode())
+    err = {}
+except urllib.error.HTTPError as e:
+    err = json.loads(e.read())
+check('bad login -> code + English text',
+      err.get('code') == 'bad_login' and err.get('error') == 'Invalid user name or password', err)
+
 ana_tok, bruno_tok = login('ana'), login('bruno')
 
 v = Viewer(ana_tok, 900, 600, 'TDoesNotExist')
 v.pump(3)
-check('unknown class refused on the WebSocket', any(m.get('t') == 'error' for m in v.ctl), v.ctl)
+e = next((m for m in v.ctl if m.get('t') == 'error'), {})
+check('unknown class refused on the WebSocket (code + args + English)',
+      e.get('code') == 'screen_unavailable' and e.get('args') == ['TDoesNotExist']
+      and e.get('msg') == 'Screen "TDoesNotExist" is not available', v.ctl)
+v = Viewer('bad-token', 900, 600, '')
+v.pump(3)
+e = next((m for m in v.ctl if m.get('t') == 'error'), {})
+check('bad token -> login_expired, auth', e.get('code') == 'login_expired' and e.get('auth') is True, v.ctl)
 
-ana = Viewer(ana_tok, 900, 600, 'TFormOrders')
+# ana's browser is in Portuguese, bruno's sends no language (old client)
+ana = Viewer(ana_tok, 900, 600, 'TFormOrders', 'pt-BR')
 bruno = Viewer(bruno_tok, 800, 500, 'TFormOrders')
 ana.pump(8)
 bruno.pump(1)
@@ -143,6 +163,9 @@ ana.click(1000 - 6 - 48, 700 - 24)
 ana.pump(5)
 bye = next((m for m in ana.ctl if m.get('t') == 'bye'), None)
 check('Close -> bye with logout', bye and bye.get('logout') is True, bye)
+check('bye: app_exited code + English reason',
+      bye and bye.get('code') == 'app_exited' and bye.get('args') == ['0']
+      and bye.get('reason') == 'The program ended (exit code 0)', bye)
 bruno.pump(1)
 check('bruno session still alive', not any(m.get('t') == 'bye' for m in bruno.ctl))
 
