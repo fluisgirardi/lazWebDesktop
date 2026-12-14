@@ -284,7 +284,7 @@ end;
 
 function TWDDesktopHost.Resize(AWidth, AHeight: Integer): Boolean;
 begin
-  FLastError := 'Redimensionamento nao suportado';
+  FLastError := 'Resizing not supported';
   Result := False;
 end;
 

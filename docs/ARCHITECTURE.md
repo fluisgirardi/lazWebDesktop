@@ -375,8 +375,12 @@ themselves a few seconds after the master is killed.
   server doesn't know goes in English** (the client shows that text when it
   doesn't know the code). `TWDReason` / `WDReason` / `WDCustomReason`;
   `TWDSession.Shutdown` takes a `TWDReason`.
-- Not translated: backend error details (the arg of `start_failed`, still in
-  Portuguese) and the server log (Portuguese).
+- Backend error details (`LastError` of the hosts, the RDP client and
+  RandR; the arg of `start_failed`, also the session `DisplayName`) are in
+  **English** (2026-12-14) and are not translated by the client. OS texts
+  inside them (SysErrorMessage, Xvfb stderr) come in the system language.
+  Log-only texts (DXGI, capture, orphan cleanup) and the server log stay in
+  Portuguese.
 - The client sends its language in `a <token> <w> <h> <form|-> <lang>`; the
   session gets `WEBDESKTOP_LANG` (`WD_ENV_LANG`, `WDSession.Language`). Old
   clients (`a <token> w h [form]`) still work.

@@ -450,7 +450,7 @@ begin
   Elapsed := 0;
   while Elapsed < TimeoutMs do begin
     if not FXServer.Running then begin
-      FLastError := Format('%s terminou com codigo %d',
+      FLastError := Format('%s exited with code %d',
         [FXServerCommand, FXServer.ExitStatus]);
       Exit;
     end;
@@ -464,7 +464,7 @@ begin
     Sleep(50);
     Inc(Elapsed, 50);
   end;
-  FLastError := 'Timeout aguardando o servidor X virtual';
+  FLastError := 'Timed out waiting for the virtual X server';
 end;
 
 procedure TWDXvfbHost.KillProcessGroup(P: TProcess);
@@ -492,7 +492,7 @@ begin
 
   FDisplayNumber := PickDisplayNumber;
   if FDisplayNumber < 0 then begin
-    FLastError := 'Nenhum numero de display livre';
+    FLastError := 'No free display number';
     Exit;
   end;
 
@@ -527,7 +527,7 @@ begin
     SpawnProcess(FXServer);
   except
     on E: Exception do begin
-      FLastError := 'Falha ao executar ' + FXServerCommand + ': ' + E.Message;
+      FLastError := 'Could not run ' + FXServerCommand + ': ' + E.Message;
       FreeAndNil(FXServer);
       ReleaseDisplayNumber;
       Exit;
@@ -691,7 +691,7 @@ begin
   FHomeDir := ExcludeTrailingPathDelimiter(ExpandFileName(FHomeDir));
   if DirectoryExists(FHomeDir) then Exit;
   if not ForceDirectories(FHomeDir) then begin
-    FLastError := 'Nao foi possivel criar o HOME ' + FHomeDir;
+    FLastError := 'Could not create the HOME ' + FHomeDir;
     Exit(False);
   end;
   fpChmod(FHomeDir, &700);
@@ -889,7 +889,7 @@ begin
       SpawnProcess(P);
     except
       on E: Exception do begin
-        FLastError := 'Falha ao executar "' + ACommandLine + '": ' + E.Message;
+        FLastError := 'Could not run "' + ACommandLine + '": ' + E.Message;
         P.Free;
         Exit;
       end;
@@ -916,7 +916,7 @@ begin
   EnterCriticalSection(FCtlLock);
   try
     if FCtlDpy = nil then begin
-      FLastError := 'Display nao iniciado';
+      FLastError := 'Display not started';
       Exit;
     end;
     Result := WDResizeScreen(FCtlDpy, AWidth, AHeight, Err);

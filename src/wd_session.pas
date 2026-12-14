@@ -366,7 +366,7 @@ begin
   // <> '', start the session with that OS user's credentials. The Terminal
   // Services backend already runs the session as SystemUser.
   if not FDisplay.Start then begin
-    FFailReason := 'Falha ao iniciar o display virtual: ' + FDisplay.LastError;
+    FFailReason := 'Could not start the virtual display: ' + FDisplay.LastError;
     FManager.Log(FFailReason);
   end
   else begin

@@ -475,15 +475,15 @@ begin
           -5: begin
                 // LOGON_MSG_BUMP_OPTIONS: the server shows "pick a user to
                 // disconnect" (connection limit): nobody here can answer it
-                C.SetError('Limite de sessoes simultaneas do Windows atingido (sem ' +
-                  'a role Remote Desktop Session Host o Windows Server permite so ' +
-                  '2 sessoes, contando a do console): encerre outra sessao');
+                C.SetError('Limit of simultaneous Windows sessions reached (without ' +
+                  'the Remote Desktop Session Host role Windows Server allows only ' +
+                  '2 sessions, the console one included): close another session');
                 C.FLoginEvent.SetEvent;
               end;
           -6: begin
                 // LOGON_MSG_NO_PERMISSION
-                C.SetError('A conta nao tem permissao para logon remoto ' +
-                  '(grupo Remote Desktop Users)');
+                C.SetError('The account is not allowed to log on remotely ' +
+                  '(group Remote Desktop Users)');
                 C.FLoginEvent.SetEvent;
               end;
         end;
@@ -512,7 +512,7 @@ begin
     Run;
   except
     on E: Exception do
-      FClient.SetError('Cliente RDP: ' + E.Message);
+      FClient.SetError('RDP client: ' + E.Message);
   end;
   WipeUnicode(FPassword);
   FClient.FLoginEvent.SetEvent;  // never leave Connect waiting
@@ -565,7 +565,7 @@ begin
   except
   end;
   if not FClient.FLoggedIn then
-    FClient.SetError(Format('Conexao RDP recusada (codigo %d): %s', [AReason, Txt]))
+    FClient.SetError(Format('RDP connection refused (code %d): %s', [AReason, Txt]))
   else if not Terminated then
     FClient.DoLog(Format('RDP: desconectado (codigo %d): %s', [AReason, Txt]));
   FClient.FDisconnected := True;
@@ -679,7 +679,7 @@ var
 begin
   hr := OleInitialize(nil);
   if Failed(hr) then begin
-    FClient.SetError(Format('OleInitialize falhou: %x', [hr]));
+    FClient.SetError(Format('OleInitialize failed: %x', [hr]));
     Exit;
   end;
   Ole := nil;
@@ -691,7 +691,7 @@ begin
       WS_EX_TRANSPARENT, HOST_CLASS, 'WebDesktop RDP', WS_POPUP or WS_CLIPCHILDREN,
       0, 0, FW, FH, 0, 0, HInstance, nil);
     if FWnd = 0 then begin
-      FClient.SetError('CreateWindowEx falhou: ' + SysErrorMessage(GetLastError));
+      FClient.SetError('CreateWindowEx failed: ' + SysErrorMessage(GetLastError));
       Exit;
     end;
     SetWindowLongPtrW(FWnd, GWLP_USERDATA, LONG_PTR(Pointer(Self)));
@@ -708,8 +708,8 @@ begin
       if Succeeded(hr) then Break;
     end;
     if Failed(hr) then begin
-      FClient.SetError(Format('Controle RDP (mstscax.dll, MsRdpClient9 ou mais ' +
-        'novo) indisponivel: %x', [hr]));
+      FClient.SetError(Format('RDP control (mstscax.dll, MsRdpClient9 or ' +
+        'newer) not available: %x', [hr]));
       Exit;
     end;
 
@@ -720,7 +720,7 @@ begin
     R := Classes.Rect(0, 0, FW, FH);
     hr := Ole.DoVerb(OLEIVERB_INPLACEACTIVATE, nil, FSite as IOleClientSite, 0, FWnd, R);
     if Failed(hr) then begin
-      FClient.SetError(Format('Ativacao do controle RDP falhou: %x', [hr]));
+      FClient.SetError(Format('Activation of the RDP control failed: %x', [hr]));
       Exit;
     end;
     Cookie := 0;
@@ -851,10 +851,10 @@ begin
   FThread := TWDRdpThread.Create(Self, AWidth, AHeight, Pw);
   WipeUnicode(Pw);
   if FLoginEvent.WaitFor(ATimeoutMs) <> wrSignaled then
-    SetError('Tempo esgotado esperando o logon RDP');
+    SetError('Timed out waiting for the RDP logon');
   Result := FLoggedIn and not FDisconnected;
   if Result then FLastError := ''
-  else if FLastError = '' then SetError('Falha no logon RDP');
+  else if FLastError = '' then SetError('RDP logon failed');
 end;
 
 procedure TWDRdpClient.Disconnect;

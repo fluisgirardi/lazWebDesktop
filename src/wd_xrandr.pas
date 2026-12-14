@@ -101,11 +101,11 @@ begin
   AError := '';
   WDScreenSizeRange(ADpy, MinW, MinH, MaxW, MaxH);
   if MaxW = 0 then begin
-    AError := 'RandR indisponivel no servidor X';
+    AError := 'RandR not available in the X server';
     Exit;
   end;
   if (AW < MinW) or (AH < MinH) or (AW > MaxW) or (AH > MaxH) then begin
-    AError := Format('%dx%d fora do intervalo %dx%d..%dx%d', [AW, AH, MinW, MinH, MaxW, MaxH]);
+    AError := Format('%dx%d outside the range %dx%d..%dx%d', [AW, AH, MinW, MinH, MaxW, MaxH]);
     Exit;
   end;
 
@@ -116,7 +116,7 @@ begin
   Res := XRRGetScreenResources(ADpy, Root);
   try
     if (Res = nil) or (Res^.ncrtc < 1) or (Res^.noutput < 1) then begin
-      AError := 'RandR sem CRTC/saida';
+      AError := 'RandR without CRTC/output';
       Exit;
     end;
     Output := Res^.outputs[0];
@@ -140,7 +140,7 @@ begin
       MI.nameLength := Length(Name);
       Mode := XRRCreateMode(ADpy, Root, @MI);
       if Mode = 0 then begin
-        AError := 'XRRCreateMode falhou';
+        AError := 'XRRCreateMode failed';
         Exit;
       end;
     end;
@@ -151,7 +151,7 @@ begin
     XRRSetScreenSize(ADpy, Root, AW, AH, Round(AW * 25.4 / 96), Round(AH * 25.4 / 96));
     if XRRSetCrtcConfig(ADpy, Res, Res^.crtcs[0], CurrentTime, 0, 0, Mode, RR_Rotate_0,
       @Output, 1) <> 0 then
-      AError := 'XRRSetCrtcConfig falhou';
+      AError := 'XRRSetCrtcConfig failed';
     XSync(ADpy, 0);
     Result := AError = '';
   finally
@@ -161,7 +161,7 @@ begin
   // BadMatch from AddOutputMode (mode already associated) is expected and harmless
   LastErr := WDTakeLastXError(ADpy);
   if Result and (LastErr <> 0) and (LastErr <> BadMatch) then begin
-    AError := 'Erro X ' + IntToStr(LastErr);
+    AError := 'X error ' + IntToStr(LastErr);
     Result := False;
   end;
 end;

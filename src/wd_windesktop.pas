@@ -241,7 +241,7 @@ begin
   if FHomeDir = '' then Exit;
   FHomeDir := ExcludeTrailingPathDelimiter(ExpandFileName(FHomeDir));
   if not ForceDirectories(FHomeDir) then begin
-    FLastError := 'Nao foi possivel criar o HOME ' + FHomeDir;
+    FLastError := 'Could not create the HOME ' + FHomeDir;
     Exit(False);
   end;
   ForceDirectories(FHomeDir + '\AppData\Roaming');
@@ -264,7 +264,7 @@ begin
 
   FRuntimeDir := RuntimeBase + Format('%d-%d', [GetCurrentProcessId, FIndex]) + '\';
   if not ForceDirectories(FRuntimeDir) then begin
-    FLastError := 'Nao foi possivel criar ' + FRuntimeDir;
+    FLastError := 'Could not create ' + FRuntimeDir;
     FRuntimeDir := '';
     Exit;
   end;
@@ -284,7 +284,7 @@ begin
 
   FJob := WD_CreateJobObjectW(nil, nil);
   if FJob = 0 then begin
-    FLastError := 'CreateJobObject falhou: ' + SysErrorMessage(GetLastError);
+    FLastError := 'CreateJobObject failed: ' + SysErrorMessage(GetLastError);
     Stop;
     Exit;
   end;
@@ -292,7 +292,7 @@ begin
   Lim.BasicLimitInformation.LimitFlags := WD_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
   if not WD_SetInformationJobObject(FJob, WD_JobObjectExtendedLimitInformation,
     @Lim, SizeOf(Lim)) then begin
-    FLastError := 'SetInformationJobObject falhou: ' + SysErrorMessage(GetLastError);
+    FLastError := 'SetInformationJobObject failed: ' + SysErrorMessage(GetLastError);
     Stop;
     Exit;
   end;
@@ -526,7 +526,7 @@ begin
     WD_CREATE_NEW_PROCESS_GROUP or WD_CREATE_NEW_CONSOLE;
   if not WD_CreateProcessW(nil, PWideChar(Cmd), nil, nil, False, Flags,
     PWideChar(Block), PDir, SI, PI) then begin
-    FLastError := 'Falha ao executar "' + ACommandLine + '": ' +
+    FLastError := 'Could not run "' + ACommandLine + '": ' +
       SysErrorMessage(GetLastError);
     Exit;
   end;
@@ -537,7 +537,7 @@ begin
   CloseHandle(PI.hThread);
   if AssignErr <> '' then
     // still usable, but Stop/crash won't take its children along
-    FLastError := 'AssignProcessToJobObject falhou: ' + AssignErr;
+    FLastError := 'AssignProcessToJobObject failed: ' + AssignErr;
 
   WP := TWDWinProcess.Create;
   WP.FHandle := PI.hProcess;
@@ -683,7 +683,7 @@ begin
   FDesk := WD_CreateDesktopW(PWideChar(UnicodeString(FDeskName)), nil, nil, 0,
     WD_DESKTOP_ALL, nil);
   if FDesk = 0 then begin
-    FLastError := 'CreateDesktop falhou: ' + SysErrorMessage(GetLastError);
+    FLastError := 'CreateDesktop failed: ' + SysErrorMessage(GetLastError);
     Exit;
   end;
   Result := True;
@@ -712,7 +712,7 @@ begin
   if MW <= 0 then MW := FWidth;
   if MH <= 0 then MH := FHeight;
   if (AWidth < 1) or (AHeight < 1) or (AWidth > MW) or (AHeight > MH) then begin
-    FLastError := Format('Tamanho %dx%d fora do limite %dx%d', [AWidth, AHeight, MW, MH]);
+    FLastError := Format('Size %dx%d outside the limit %dx%d', [AWidth, AHeight, MW, MH]);
     Exit(False);
   end;
   // just the compositor's canvas: the capture thread picks it up

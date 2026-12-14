@@ -476,8 +476,8 @@ begin
   FLastError := '';
   if FClient <> nil then Exit(Running);
   if FSystemUser = '' then begin
-    FLastError := 'O backend win-ts precisa das credenciais Windows do usuario ' +
-      '(SystemUser/SystemPassword, ex.: TWDWindowsAuthenticator)';
+    FLastError := 'The win-ts backend needs the user''s Windows credentials ' +
+      '(SystemUser/SystemPassword, e.g. TWDWindowsAuthenticator)';
     Exit;
   end;
   W := EnsureRange(FWidth and not 1, MIN_RDP_SIZE, MAX_RDP_SIZE);
@@ -547,7 +547,7 @@ end;
 function TWDTSHost.DisplayName: String;
 begin
   Result := 'rdp://' + FServer + '/' + AccountName;
-  if FHaveWts then Result := Result + Format(' (sessao %d)', [FWtsId]);
+  if FHaveWts then Result := Result + Format(' (session %d)', [FWtsId]);
 end;
 
 function XmlEscape(const S: String): String;
@@ -613,17 +613,17 @@ begin
   Result := nil;
   FLastError := '';
   if not Running then begin
-    FLastError := 'Sessao RDP nao conectada';
+    FLastError := 'RDP session not connected';
     Exit;
   end;
   if not FHaveWts then begin
-    FLastError := 'Iniciar programas so e possivel com RdpServer local ' +
-      '(sessao Windows nao encontrada)';
+    FLastError := 'Programs can only be started with a local RdpServer ' +
+      '(Windows session not found)';
     Exit;
   end;
   SplitCommandLine(ACommandLine, Exe, Args);
   if Exe = '' then begin
-    FLastError := 'Comando vazio';
+    FLastError := 'Empty command';
     Exit;
   end;
   Exe := ResolveExe(Exe);
@@ -658,7 +658,7 @@ begin
   if Args <> '' then Xml := Xml + '<Arguments>' + XmlEscape(Args) + '</Arguments>';
   Xml := Xml + '</Exec></Actions>'#13#10'</Task>'#13#10;
   if not ForceDirectories(StateBase) then begin
-    FLastError := 'Nao foi possivel criar ' + StateBase;
+    FLastError := 'Could not create ' + StateBase;
     Exit;
   end;
   XmlFile := StateBase + TaskName + '.xml';
@@ -674,7 +674,7 @@ begin
     end;
   except
     on E: Exception do begin
-      FLastError := 'Falha ao gravar ' + XmlFile + ': ' + E.Message;
+      FLastError := 'Could not write ' + XmlFile + ': ' + E.Message;
       Exit;
     end;
   end;
@@ -685,13 +685,13 @@ begin
   try
     ListSessionProcesses(ExeName, FWtsId, Before);
     if not RunSchTasks(['/Create', '/TN', TaskName, '/XML', XmlFile, '/F'], Outp) then begin
-      FLastError := Format('Falha ao iniciar "%s" na sessao Windows de %s (o servidor ' +
-        'precisa rodar como administrador): %s', [ACommandLine, Account, Outp]);
+      FLastError := Format('Could not start "%s" in the Windows session of %s (the server ' +
+        'must run as administrator): %s', [ACommandLine, Account, Outp]);
       Exit;
     end;
     try
       if not RunSchTasks(['/Run', '/TN', TaskName], Outp) then begin
-        FLastError := Format('Falha ao iniciar "%s" na sessao Windows de %s: %s',
+        FLastError := Format('Could not start "%s" in the Windows session of %s: %s',
           [ACommandLine, Account, Outp]);
         Exit;
       end;
@@ -723,8 +723,8 @@ begin
   if Pid <> 0 then
     P.FHandle := WD_OpenProcess(SYNCHRONIZE_ or WD_PROCESS_QUERY_LIMITED_INFORMATION, False, Pid);
   if P.FHandle = 0 then
-    FLastError := Format('"%s" iniciado, mas o processo nao foi encontrado na sessao %d: ' +
-      'a sessao web segue a conexao RDP', [ACommandLine, FWtsId]);
+    FLastError := Format('"%s" started, but the process was not found in session %d: ' +
+      'the web session follows the RDP connection', [ACommandLine, FWtsId]);
   EnterCriticalSection(FAppsLock);
   try
     FApps.Add(P);
@@ -770,7 +770,7 @@ begin
     FWidth := AWidth;
     FHeight := AHeight;
   end else
-    FLastError := 'Sessao RDP nao conectada';
+    FLastError := 'RDP session not connected';
 end;
 
 procedure TWDTSHost.CurrentSize(out AWidth, AHeight: Integer);

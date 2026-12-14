@@ -131,7 +131,10 @@ when the client doesn't know the code:
 
 `CloseSession(Id, 'text')` sends your text as is (no code); with no text the
 client shows its own "Session closed". Details that come from the backends
-(why a session failed to start) and the server log are not translated.
+(why a session failed to start, e.g. "Timed out waiting for the virtual X
+server") are in English and not translated by the client; operating system
+messages inside them (SysErrorMessage, X server output) come in the system's
+language. The server log stays in Portuguese.
 
 The browser's language also reaches the session programs as
 `WEBDESKTOP_LANG` (e.g. `pt-BR`, unset if unknown); in an exported form,
