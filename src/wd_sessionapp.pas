@@ -14,14 +14,23 @@ unit wd_sessionapp;
 
   Only classes registered with WDRegisterSessionForm can be opened (anything
   else is 404), so register them in both roles, e.g. in the form unit's
-  initialization section. }
+  initialization section.
+
+  Debugging a session process (TWebDesktopServer.DebugSessions): the master
+  puts WEBDESKTOP_DEBUG_WAIT=<seconds> in its environment and logs its pid;
+  this unit's initialization then waits (before any form or data module is
+  created) until a debugger attaches, e.g. a second Lazarus window with
+  Run > Attach to program, or the time runs out. On Linux it also allows any
+  process of the same user to attach (PR_SET_PTRACER): with
+  kernel.yama.ptrace_scope = 1 only the parent (the master) could. }
 
 {$mode objfpc}{$H+}
 
 interface
 
 uses
-  Classes, SysUtils, fpjson, wd_ipc;
+  Classes, SysUtils, fpjson, wd_ipc
+  {$IFDEF LINUX}, BaseUnix, Syscall{$ENDIF};
 
 const
   // environment of a session process (set by the master)
@@ -33,6 +42,8 @@ const
   { language of the browser that opened the session (BCP 47, e.g. pt-BR;
     unset when unknown); set in every session, desktop or form }
   WD_ENV_LANG    = 'WEBDESKTOP_LANG';
+  { seconds to wait for a debugger at startup (debug mode of the master) }
+  WD_ENV_DEBUG_WAIT = 'WEBDESKTOP_DEBUG_WAIT';
 
 type
   { The running session, seen from the session process. }
@@ -89,7 +100,79 @@ function WDIsSessionProcess: Boolean;
 { The session (only meaningful when WDIsSessionProcess). }
 function WDSession: TWDSessionClient;
 
+{ True while a debugger is attached to this process (Linux: TracerPid in
+  /proc/self/status; Windows: IsDebuggerPresent; other systems: False). }
+function WDDebuggerAttached: Boolean;
+{ Allows a debugger that is not the parent to attach (Linux, Yama), then
+  waits up to ATimeoutSec for one. True if attached. Called automatically
+  by the initialization of this unit when WEBDESKTOP_DEBUG_WAIT is set. }
+function WDWaitForDebugger(ATimeoutSec: Integer): Boolean;
+
 implementation
+
+{$IFDEF LINUX}
+const
+  PR_SET_PTRACER = $59616D61;           // 'Yama'
+  PR_SET_PTRACER_ANY = -1;            // (unsigned long)-1
+{$ENDIF}
+{$IFDEF WINDOWS}
+// not via the Windows unit: it would hide SysUtils.GetEnvironmentVariable
+function IsDebuggerPresent: LongBool; stdcall; external 'kernel32' name 'IsDebuggerPresent';
+{$ENDIF}
+
+function WDDebuggerAttached: Boolean;
+{$IF DEFINED(LINUX)}
+var
+  F: TextFile;
+  L: String;
+begin
+  Result := False;
+  AssignFile(F, '/proc/self/status');
+  {$I-}Reset(F);{$I+}
+  if IOResult <> 0 then Exit;
+  try
+    while not EOF(F) do begin
+      ReadLn(F, L);
+      if Copy(L, 1, 10) = 'TracerPid:' then
+        Exit(StrToIntDef(Trim(Copy(L, 11, MaxInt)), 0) <> 0);
+    end;
+  finally
+    CloseFile(F);
+  end;
+end;
+{$ELSEIF DEFINED(WINDOWS)}
+begin
+  Result := IsDebuggerPresent;
+end;
+{$ELSE}
+begin
+  Result := False;
+end;
+{$ENDIF}
+
+function WDWaitForDebugger(ATimeoutSec: Integer): Boolean;
+var
+  T0: QWord;
+begin
+  {$IFDEF LINUX}
+  do_syscall(syscall_nr_prctl, PR_SET_PTRACER, PR_SET_PTRACER_ANY);
+  {$ENDIF}
+  Result := WDDebuggerAttached;
+  if Result or (ATimeoutSec <= 0) then Exit;
+  {$IF DEFINED(LINUX) or DEFINED(WINDOWS)}
+  WriteLn(StdErr, Format('webdesktop: processo %d aguardando o depurador por ate %d s',
+    [GetProcessID, ATimeoutSec]));
+  T0 := GetTickCount64;
+  while not WDDebuggerAttached do begin
+    if GetTickCount64 - T0 >= QWord(ATimeoutSec) * 1000 then begin
+      WriteLn(StdErr, Format('webdesktop: processo %d seguindo sem depurador', [GetProcessID]));
+      Exit(False);
+    end;
+    Sleep(100);
+  end;
+  Result := True;
+  {$ENDIF}
+end;
 
 var
   GForms: TStringList = nil;
@@ -244,6 +327,12 @@ procedure TWDSessionClient.SetOnDisconnect(AValue: TNotifyEvent);
 begin
   FIpc.OnDisconnect := AValue;
 end;
+
+initialization
+  // before the program creates any form or data module: breakpoints set in
+  // the IDE right after attaching are hit
+  if WDIsSessionProcess and (StrToIntDef(GetEnvironmentVariable(WD_ENV_DEBUG_WAIT), 0) > 0) then
+    WDWaitForDebugger(StrToIntDef(GetEnvironmentVariable(WD_ENV_DEBUG_WAIT), 0));
 
 finalization
   FreeAndNil(GSession);

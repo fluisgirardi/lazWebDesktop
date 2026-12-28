@@ -73,6 +73,7 @@ type
     destructor Destroy; override;
     function Running: Boolean; override;
     function ExitCode: Integer; override;
+    function ProcessId: Cardinal; override;
     property Pid: DWORD read FPid;
   end;
 
@@ -359,6 +360,11 @@ function TWDTSProcess.Running: Boolean;
 begin
   if FHandle = 0 then Result := FHost.Running
   else Result := WaitForSingleObject(FHandle, 0) = WAIT_TIMEOUT;
+end;
+
+function TWDTSProcess.ProcessId: Cardinal;
+begin
+  Result := FPid;
 end;
 
 function TWDTSProcess.ExitCode: Integer;

@@ -41,6 +41,8 @@ type
     function Running: Boolean; virtual; abstract;
     { Exit code once it is no longer running. }
     function ExitCode: Integer; virtual; abstract;
+    { OS process id (0 = unknown / not a process). }
+    function ProcessId: Cardinal; virtual;
   end;
 
   { Cursor shape: RGBA (not premultiplied), Width*Height*4 bytes. }
@@ -271,6 +273,11 @@ end;
 procedure TWDDesktopHost.Log(const S: String);
 begin
   if Assigned(FOnLog) then FOnLog(S);
+end;
+
+function TWDSessionProcess.ProcessId: Cardinal;
+begin
+  Result := 0;
 end;
 
 function TWDDesktopHost.MainProcess: TWDSessionProcess;

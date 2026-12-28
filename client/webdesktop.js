@@ -23,6 +23,7 @@
       starting: 'Starting session...', session_closed: 'Session closed',
       click_restart: '{0} - click to start again',
       server_unavailable: 'Server unavailable',
+      connection_lost: 'Connection to the server lost. Reconnecting...',
       // codes sent by the server (wd_protocol.pas, ReasonTexts)
       bad_login: 'Invalid user name or password',
       too_many_attempts: 'Too many attempts. Wait a few seconds.',
@@ -50,6 +51,7 @@
       starting: 'Iniciando sessão...', session_closed: 'Sessão encerrada',
       click_restart: '{0} - clique para iniciar novamente',
       server_unavailable: 'Servidor indisponível',
+      connection_lost: 'Conexão com o servidor perdida. Reconectando...',
       bad_login: 'Usuário ou senha inválidos',
       too_many_attempts: 'Muitas tentativas. Aguarde alguns segundos.',
       access_denied: 'Acesso negado',
@@ -150,6 +152,10 @@
     $('overlay').hidden = true;
     cv.focus();
   }
+  // Erro de conexão aparece por cima da tela remota; não sobrepõe o formulário de login.
+  function showConnectionError(text) {
+    if ($('login').hidden) showMessage(text);
+  }
 
   $('btnScale').onclick = () => {
     cv.classList.toggle('fit');
@@ -223,13 +229,21 @@
       ws = null;
       if (wantClose) return;
       setStatus(tr('reconnecting'), '#d05050');
+      showConnectionError(tr('connection_lost'));
       retryTimer = setTimeout(connect, retryDelay);
       retryDelay = Math.min(retryDelay * 2, 8000);
     };
   }
 
+  // Envia um comando (mouse/teclado/...). Se o socket não está aberto, o dado
+  // seria descartado em silêncio: mostra o estado de reconexão no status.
   function send(s) {
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(s);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(s);
+      return true;
+    }
+    if (!wantClose) setStatus(tr('reconnecting'), '#d05050');
+    return false;
   }
 
   function onControl(m) {
@@ -458,5 +472,37 @@
     document.title = cfg.title || document.title;
     if (cfg.auth && !token) showLogin();
     else { showMessage('Conectando...'); connect(); }
+    setInterval(pingServer, PING_INTERVAL);
   })();
+
+  // Verifica a cada PING_INTERVAL se o servidor HTTP responde (GET api/ping).
+  // Falha ou timeout => servidor indisponível, mostrado no status.
+  const PING_INTERVAL = 2000;
+  const PING_TIMEOUT = 100;    // menor que o intervalo: pings não se acumulam
+  let httpAlive = true;
+  async function pingServer() {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), PING_TIMEOUT);
+    let ok = false;
+    try {
+      const r = await fetch('api/ping', { cache: 'no-store', signal: ctrl.signal });
+      ok = r.ok;
+    } catch (e) {
+      ok = false;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!ok) {
+      httpAlive = false;
+      setStatus(tr('server_unavailable'), '#d05050');
+      showConnectionError(tr('server_unavailable'));
+    } else if (!httpAlive) {
+      httpAlive = true;
+      // servidor voltou: o status do socket volta a ser decidido pela conexão
+      if (!(ws && ws.readyState === WebSocket.OPEN) && !wantClose) {
+        setStatus(tr('reconnecting'), '#d05050');
+        showConnectionError(tr('connection_lost'));
+      }
+    }
+  }
 })();

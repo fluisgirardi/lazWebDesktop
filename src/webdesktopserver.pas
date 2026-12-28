@@ -110,6 +110,8 @@ type
     FSessionPolicy: TWDSessionPolicy;
     FMaxSessions, FDisconnectTimeout: Integer;
     FCloseSessionOnAppExit: Boolean;
+    FDebugSessions: TWDDebugSessions;
+    FDebugWaitSeconds: Integer;
     FRequireAuthentication: Boolean;
     FAuthenticator: TWDCustomAuthenticator;
     FAnonymousUser: String;
@@ -233,6 +235,13 @@ type
       down (WM and other apps with it) and the user is logged out: the token
       used is revoked and the browser returns to the login screen. }
     property CloseSessionOnAppExit: Boolean read FCloseSessionOnAppExit write FCloseSessionOnAppExit default True;
+    { Development: the process of a /screen/<class> session waits up to
+      DebugWaitSeconds for a debugger before creating anything, and the log
+      shows its pid (attach a second Lazarus window: Run > Attach to
+      program). dsAdmins = only sessions of admin users. Keep dsNone in
+      production. }
+    property DebugSessions: TWDDebugSessions read FDebugSessions write FDebugSessions default dsNone;
+    property DebugWaitSeconds: Integer read FDebugWaitSeconds write FDebugWaitSeconds default 120;
     property RequireAuthentication: Boolean read FRequireAuthentication write FRequireAuthentication default True;
     property Authenticator: TWDCustomAuthenticator read FAuthenticator write SetAuthenticator;
     property AnonymousUser: String read FAnonymousUser write FAnonymousUser;
@@ -289,6 +298,9 @@ begin
     Free;
   end;
 end;
+
+const
+  DebugSessionNames: array[TWDDebugSessions] of String = ('nenhuma', 'admins', 'todas');
 
 function JSONStr(const S: String): String; inline;
 begin
@@ -426,6 +438,7 @@ begin
   FSessionPolicy := spPerUser;
   FDisconnectTimeout := 300;
   FCloseSessionOnAppExit := True;
+  FDebugWaitSeconds := 120;
   FRequireAuthentication := True;
   FAnonymousUser := 'guest';
   FTokenLifetime := 43200;
@@ -572,6 +585,8 @@ begin
     MaxSessions := FMaxSessions;
     DisconnectTimeoutSec := FDisconnectTimeout;
     CloseOnAppExit := FCloseSessionOnAppExit;
+    DebugSessions := FDebugSessions;
+    DebugWaitSec := FDebugWaitSeconds;
     RequireAuth := FRequireAuthentication;
     AnonymousUser := FAnonymousUser;
     OnLog := @MgrLog;
@@ -583,6 +598,10 @@ begin
       FSessions.Ipc := FIpc;
       MgrLog(Format('Telas exportadas: %d (IPC em 127.0.0.1:%d)',
         [WDSessionFormCount, FIpc.Port]));
+      if FDebugSessions <> dsNone then
+        MgrLog(Format('AVISO: modo de depuracao das telas ativo (%s): cada processo ' +
+          'de tela espera o depurador por ate %d s', [DebugSessionNames[FDebugSessions],
+          FDebugWaitSeconds]));
     end else
       MgrLog('AVISO: falha ao iniciar o IPC: /screen/<classe> indisponivel');
   end;
@@ -942,7 +961,11 @@ begin
   if Pos('?', Path) > 0 then Path := Copy(Path, 1, Pos('?', Path) - 1);
   IP := ARequest.RemoteAddress;
 
-  if Path = '/api/config' then begin
+  // liveness probe: the client polls it every few seconds to detect a dead server
+  if (Path = '/api/ping') and (ARequest.Method = 'GET') then
+    Json(200, '{"ok":true}')
+
+  else if Path = '/api/config' then begin
     Json(200, Format('{"title":%s,"auth":%s,"wsPort":%d,"wsUrl":%s,"version":%d,' +
       '"resolution":%s,"maxW":%d,"maxH":%d}',
       [JSONStr(FTitle), BoolToStr(FRequireAuthentication, 'true', 'false'),

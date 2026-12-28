@@ -42,6 +42,7 @@ type
     destructor Destroy; override;
     function Running: Boolean; override;
     function ExitCode: Integer; override;
+    function ProcessId: Cardinal; override;
   end;
 
   { TWDXvfbHost }
@@ -308,6 +309,12 @@ end;
 function TWDUnixProcess.Running: Boolean;
 begin
   Result := Proc.Running;
+end;
+
+function TWDUnixProcess.ProcessId: Cardinal;
+begin
+  // 'exec' in the command line: the shell becomes the program, same pid
+  Result := Proc.ProcessID;
 end;
 
 function TWDUnixProcess.ExitCode: Integer;

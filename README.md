@@ -114,6 +114,23 @@ appear in the same session: place them over the main form
 (`Position := poMainFormCenter`), as there is no window manager to move them.
 See `demo/uorders.pas` and `docs/ARCHITECTURE.md` §10.
 
+### Debugging the form processes
+
+Each `/screen/<class>` form runs in a process of its own, so the debugger of
+the master doesn't stop in it. With `DebugSessions := dsAdmins` (or
+`dsAll`) the form process waits for a debugger before creating anything
+(up to `DebugWaitSeconds`, default 120) and the server log shows its pid:
+
+```
+DEPURACAO: sessao b2ef... (TFormOrders, usuario admin): processo 3973806 aguardando o depurador ...
+```
+
+Open the project in a second Lazarus window, set the breakpoints and use
+*Run > Attach to program* with that pid (or `gdb -p <pid>`). On Linux the
+process allows any debugger of the same user to attach (`PR_SET_PTRACER`),
+which `kernel.yama.ptrace_scope = 1` would otherwise refuse. The demos turn
+it on with `WD_DEBUG_SESSIONS=admins|all`. Keep `dsNone` in production.
+
 ## Languages of the web client
 
 The page follows the browser's language (`navigator.languages`; `?lang=pt`

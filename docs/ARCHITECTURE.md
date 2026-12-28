@@ -363,6 +363,22 @@ at another PLC. Checked 2026-12-09 with a fake PLC (no S7 answer) on
 connection in 15 s came from the master process, and the sessions exit by
 themselves a few seconds after the master is killed.
 
+## 10a. Debugging the form processes (2026-12-18)
+
+The Lazarus debugger follows one process only, so a form process is
+debugged by attaching a second IDE window. `TWebDesktopServer.DebugSessions`
+(dsNone/dsAdmins/dsAll) + `DebugWaitSeconds`: the session gets
+`WEBDESKTOP_DEBUG_WAIT=<s>`; the initialization of `wd_sessionapp` (before
+any form or data module) calls `WDWaitForDebugger`: Linux
+`prctl(PR_SET_PTRACER, ANY)` (Yama ptrace_scope 1 lets only the parent, the
+master, attach) and polls `TracerPid` in /proc/self/status; Windows polls
+`IsDebuggerPresent`; then it goes on (also on timeout). The master logs
+"DEPURACAO: ... processo <pid>" (`TWDSessionProcess.ProcessId`). Tested on
+Linux with `gdb -p` (not the parent) stopping at a breakpoint in
+`TFormOrders.FormCreate`. Rejected alternative: creating the first admin
+form inside the master (needs LCL gtk2 on a second X display; dialogs,
+hints and popups would go to the master's display).
+
 ## 10b. Client languages (2026-12-09)
 
 - The client (`client/webdesktop.js`, table `I18N`, en + pt) picks the

@@ -100,6 +100,12 @@ begin
   FOrders.Add('Sample order');
   FServer.RegisterMethod('orders.list', @RpcList);
   FServer.RegisterMethod('orders.add', @RpcAdd);
+  // debugging the /screen/<class> processes: WD_DEBUG_SESSIONS=admins|all
+  // (each one waits for a debugger; the log shows its pid)
+  case LowerCase(GetEnvironmentVariable('WD_DEBUG_SESSIONS')) of
+    'admins': FServer.DebugSessions := dsAdmins;
+    'all':    FServer.DebugSessions := dsAll;
+  end;
   // tests: WD_AUTOSTART=1 [WD_HTTP=.. WD_WSPORT=..] activates without a click
   if GetEnvironmentVariable('WD_AUTOSTART') = '1' then
     Application.QueueAsyncCall(@AutoStart, 0);

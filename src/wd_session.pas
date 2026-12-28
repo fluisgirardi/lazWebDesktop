@@ -38,6 +38,13 @@ type
     A Width/Height set for the user (TWDAuthInfo) always pins it. }
   TWDResolutionMode = (rmFixed, rmClientLogin, rmClientDynamic);
 
+  { Debug mode of the /screen/<class> session processes: they wait for a
+    debugger at startup (see wd_sessionapp, WDWaitForDebugger).
+    dsNone   - off (production)
+    dsAdmins - only sessions opened by an admin user
+    dsAll    - every form session }
+  TWDDebugSessions = (dsNone, dsAdmins, dsAll);
+
   TWDSessionEventKind = (sekStarted, sekFailed, sekClosed, sekClientAttached,
                          sekClientDetached);
 
@@ -82,6 +89,7 @@ type
     FFixedSize: Boolean;   // resolution does not follow the client
     FCommand: String;
     FFormClass: String;  // /screen/<class>: runs this executable showing that form
+    FDebugWait: Integer; // >0: the form process waits this long for a debugger
     FDisplay: TWDDesktopHost;
     FCapture: TWDCaptureThread;
     FStarter: TThread;
@@ -168,6 +176,8 @@ type
     MaxSessions: Integer;              // 0 = unlimited
     DisconnectTimeoutSec: Integer;     // <0 = never close an idle session
     CloseOnAppExit: Boolean;
+    DebugSessions: TWDDebugSessions;
+    DebugWaitSec: Integer;
     RequireAuth: Boolean;
     AnonymousUser: String;
     { Master<->session IPC (owned by TWebDesktopServer); nil = /screen/<class>
@@ -338,6 +348,11 @@ begin
     FDisplay.ExtraEnv.Values[WD_ENV_IPC_KEY] := Key;
     FDisplay.ExtraEnv.Values[WD_ENV_WIDTH] := IntToStr(FWidth);
     FDisplay.ExtraEnv.Values[WD_ENV_HEIGHT] := IntToStr(FHeight);
+    if (AManager.DebugWaitSec > 0) and ((AManager.DebugSessions = dsAll) or
+       ((AManager.DebugSessions = dsAdmins) and FAuth.IsAdmin)) then begin
+      FDebugWait := AManager.DebugWaitSec;
+      FDisplay.ExtraEnv.Values[WD_ENV_DEBUG_WAIT] := IntToStr(FDebugWait);
+    end;
     WDWipeString(Key);
   end;
 end;
@@ -389,6 +404,10 @@ begin
     else if FDisplay.LastError <> '' then
       FManager.Log('AVISO: ' + FDisplay.LastError);  // started, with a warning
   end;
+  if (FFailReason = '') and (FDebugWait > 0) and (FMainApp <> nil) then
+    FManager.Log(Format('DEPURACAO: sessao %s (%s, usuario %s): processo %d aguardando ' +
+      'o depurador por ate %d s - anexe com Executar > Anexar ao programa (PID %3:d)',
+      [FId, FFormClass, FAuth.UserName, FMainApp.ProcessId, FDebugWait]));
 
   EnterCriticalSection(FLock);
   try
