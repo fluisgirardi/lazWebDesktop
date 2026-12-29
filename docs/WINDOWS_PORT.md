@@ -54,7 +54,7 @@ Verified by reading the code at `272e971`:
 | `webdesktop.lpk` / `webdesktop.pas` | Done in M0 for the X units (`AddToUsesPkgSection=False`). | Add the Windows units the same way. |
 | `demo/webdesktopconsole.lpr` | `cthreads` unconditional; `BaseUnix.fpSignal`; default command `xfwm4 … konsole`. | `{$IFDEF UNIX}cthreads,{$ENDIF}`; `SetConsoleCtrlHandler` on Windows; per-OS default command. |
 | `demo/umain.pas/.lfm` | Default command `xfwm4 --compositor=off & exec konsole`; "homes" default `~/.local/share/…`. | Per-OS defaults set in `FormCreate`. |
-| `tools/gen_client_inc.sh` | POSIX shell. | Run it from Git Bash with `data2inc.exe` from the FPC bin dir, or add a `.ps1` twin. `src/wd_clientfiles.inc` is committed, so only needed after editing `client/`. |
+| `tools/gen_client_inc.py` | Python 3, sem shell. | Roda igual no Windows e no Linux: `python tools/gen_client_inc.py`. Acha o `data2inc`/`data2inc.exe` no PATH, em `$DATA2INC` ou em `--data2inc`. `--check` só verifica. `src/wd_clientfiles.inc` é versionado, então só precisa rodar depois de editar `client/`. |
 | `client/*` | Portable. Sends X11 keysyms and X11 button numbers. | Keep the protocol; translate on the server (§5). |
 | syWebSocket bind | On Linux it lacks `SO_REUSEADDR` (README "Known limitations"). | On Windows **don't** add `SO_REUSEADDR` (there it allows port hijacking); rebinding after TIME_WAIT normally works. Allow the ports in Windows Firewall to test from the host. |
 
@@ -143,7 +143,7 @@ What was done (Linux code paths unchanged; **not re-verified on Linux yet**):
   logoff, shutdown); default command per OS (`conhost.exe cmd.exe` on
   Windows). `umain.pas`: Windows command default set in `FormCreate` (the
   `.lfm` keeps the Linux one) and homes under `%LOCALAPPDATA%\webdesktop\homes`.
-- `tools/gen_client_inc.sh` strips the CR that `data2inc.exe` writes, so the
+- `tools/gen_client_inc.py` strips the CR that `data2inc.exe` writes, so the
   generated `.inc` is byte-identical on both OSes.
 - Verified on Windows 11 / FPC 3.2.3 fixes x86_64-win64: package and both
   demos build with lazbuild; test_simd OK at -O1/-O2/-O3; test_password all

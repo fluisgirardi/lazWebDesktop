@@ -42,7 +42,7 @@ the X server, not the toolkit.
 | `src/wd_sessionapp.pas` | `/screen/<class>`: form registry and `WDSession` for the form process |
 | `src/lcl/wd_lclsession.pas` | package `webdesktop_lcl` (LCL): `WDRunSessionForm` |
 | `src/wd_simd.pas` | XOR/sum/R↔B swap with SSE2/AVX2 (derived from `cross_simd.pas`) |
-| `client/` | web client; embedded via `tools/gen_client_inc.sh` → `src/wd_clientfiles.inc` |
+| `client/` | web client; embedded via `tools/gen_client_inc.py` → `src/wd_clientfiles.inc` |
 | `demo/` | `webdesktopdemo` (LCL) and `webdesktopconsole` (service/console) |
 | `tests/test_simd.pas` | checks the SIMD routines against the scalar reference |
 | `tests/test_ipc.pas` | IPC unit test (no display) |
@@ -70,7 +70,7 @@ In **console/service** applications, call `CheckSynchronize` in a loop
 on Ctrl+C / console close on Windows). Always activate/deactivate from the main thread
 (and, in LCL apps, after `Application.Initialize`).
 
-After editing `client/`, run `tools/gen_client_inc.sh` (or set `ClientDir` to
+After editing `client/`, run `tools/gen_client_inc.py` (or set `ClientDir` to
 serve the files from disk during development). On Windows run it from Git
 Bash, passing FPC's `data2inc.exe` as the argument.
 
@@ -136,7 +136,7 @@ it on with `WD_DEBUG_SESSIONS=admins|all`. Keep `dsNone` in production.
 The page follows the browser's language (`navigator.languages`; `?lang=pt`
 forces one). It ships English and Portuguese; any other language gets
 English. To add one, add a table to `I18N` in `client/webdesktop.js` and run
-`sh tools/gen_client_inc.sh`.
+`python tools/gen_client_inc.py`.
 
 Messages from the server (login errors, session refused, session ended) carry
 a code that the client translates, plus the text in English, which is shown

@@ -1,4 +1,4 @@
-{ GERADO por tools/gen_client_inc.sh - nao editar. Fonte: client/ }
+{ GERADO por tools/gen_client_inc.py - nao editar. Fonte: client/ }
 const WDC_INDEX_HTML : array[0..3639] of byte=(
   $3C,$21,$44,$4F,$43,$54,$59,$50,$45,$20,$68,$74,$6D,$6C,$3E,
   $0A,$3C,$68,$74,$6D,$6C,$20,$6C,$61,$6E,$67,$3D,$22,$65,$6E,

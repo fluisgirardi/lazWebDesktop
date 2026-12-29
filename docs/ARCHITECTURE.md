@@ -58,7 +58,7 @@ and mouse go the other way and are injected with XTEST.
 | `wd_rdpclient.pas` | **Windows** | `TWDRdpClient`: the mstscax ActiveX control on its own STA thread, hand-written OLE container, cloaked host window |
 | `wd_winauth.pas` | portable (stub off Windows) | `TWDWindowsAuthenticator`: login with Windows accounts (`LogonUserW`), fills `SystemUser/SystemDomain/SystemPassword` |
 | `wd_xtest.pas`, `wd_xrandr.pas` | **X11** | Minimal bindings |
-| `wd_clientfiles.inc` | generated | `client/*` embedded as byte arrays (`tools/gen_client_inc.sh`, uses FPC's `data2inc`) |
+| `wd_clientfiles.inc` | generated | `client/*` embedded as byte arrays (`tools/gen_client_inc.py`, uses FPC's `data2inc`) |
 | `wd_ipc.pas` | portable | Master↔form-process IPC (§10) |
 | `wd_sessionapp.pas` | portable | `/screen/<class>` form registry, `WDSession` for the form process (§10) |
 | `lcl/wd_lclsession.pas` | portable (LCL, package `webdesktop_lcl`) | `WDRunSessionForm` (§10) |
