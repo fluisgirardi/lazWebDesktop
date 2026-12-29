@@ -1,0 +1,62 @@
+name: client-inc
+
+# Mantém src/wd_clientfiles.inc sincronizado com client/ (HTML/JS/CSS embutidos).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'client/**'
+      - 'tools/gen_client_inc.py'
+  pull_request:
+    paths:
+      - 'client/**'
+      - 'tools/gen_client_inc.py'
+  workflow_dispatch:
+
+concurrency:
+  group: client-inc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # usado só no push para main (commit do .inc)
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instala o data2inc (FPC)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fp-utils
+
+      # Pull request: só verifica. Falha se o .inc não bater com client/.
+      - name: Verifica .inc (pull request)
+        if: github.event_name == 'pull_request'
+        run: |
+          D2I="$(command -v data2inc || command -v data2inc-3.2.2)"
+          python3 tools/gen_client_inc.py --data2inc "$D2I" --check
+
+      # Push para main (ou execução manual): regenera e commita se mudou.
+      - name: Regenera .inc
+        if: github.event_name != 'pull_request'
+        run: |
+          D2I="$(command -v data2inc || command -v data2inc-3.2.2)"
+          python3 tools/gen_client_inc.py --data2inc "$D2I"
+
+      - name: Commit do .inc regenerado
+        if: github.event_name != 'pull_request'
+        run: |
+          if git diff --quiet -- src/wd_clientfiles.inc; then
+            echo "src/wd_clientfiles.inc já está atualizado"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/wd_clientfiles.inc
+          git commit -m "Regenera wd_clientfiles.inc a partir de client/ [skip ci]"
+          git push
