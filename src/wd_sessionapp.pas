@@ -44,6 +44,7 @@ const
   WD_ENV_LANG    = 'WEBDESKTOP_LANG';
   { seconds to wait for a debugger at startup (debug mode of the master) }
   WD_ENV_DEBUG_WAIT = 'WEBDESKTOP_DEBUG_WAIT';
+  WD_ENV_REMOTE_IP  = 'WEBDESKTOP_REMOTE_IP';  // browser address that logged in
 
 type
   { The running session, seen from the session process. }
@@ -80,6 +81,10 @@ type
       password. }
     function UserName: String;
     function UserId: String;
+    { Address of the browser that logged in. Over the keyed IPC when
+      IdentityVerified; otherwise the WEBDESKTOP_REMOTE_IP variable (which
+      anyone starting the process can set: do not trust it then). }
+    function RemoteIP: String;
     function IdentityVerified: Boolean;
     function SessionId: String;
     function FormClassName: String;
@@ -275,6 +280,14 @@ begin
     Result := FIpc.UserName
   else
     Result := GetEnvironmentVariable('WEBDESKTOP_USER');
+end;
+
+function TWDSessionClient.RemoteIP: String;
+begin
+  if FIpc.IdentityVerified then
+    Result := FIpc.RemoteIP
+  else
+    Result := GetEnvironmentVariable(WD_ENV_REMOTE_IP);
 end;
 
 function TWDSessionClient.UserId: String;

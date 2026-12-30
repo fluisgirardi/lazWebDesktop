@@ -982,6 +982,7 @@ begin
     Pass := ARequest.ContentFields.Values['password'];
     if Authenticate(User, Pass, Info) then begin
       LoginSucceeded(IP);
+      Info.RemoteIP := IP;
       Token := FTokens.Issue(Info);
       MgrLog(Format('Login de "%s" (%s)', [User, IP]));
       Json(200, Format('{"token":%s,"user":%s,"admin":%s}',

@@ -11,7 +11,7 @@ unit wd_ipc;
 
   Wire format: frames = u32 little-endian length + UTF-8 JSON object.
     child  -> master  {"t":"hello","session":"..","key":".."}       (first frame)
-    master -> child   {"t":"welcome","w":W,"h":H,"user":"..","uid":".."}
+    master -> child   {"t":"welcome","w":W,"h":H,"user":"..","uid":"..","remote_ip":".."}
                       | {"t":"error","msg":".."}
     child  -> master  {"t":"call","id":N,"m":"method","p":<json>}
     master -> child   {"t":"res","id":N,"r":<json>} | {"t":"res","id":N,"e":"msg"}
@@ -57,6 +57,7 @@ type
     UserId: String;
     FormClass: String;
     IsAdmin: Boolean;
+    RemoteIP: String;   // address of the browser that logged in
   end;
 
   { Master-side method handler; runs on the main thread. AParams is never nil
@@ -155,7 +156,7 @@ type
     FConnected: Boolean;
     FClosing: Boolean;
     FWidth, FHeight: Integer;
-    FUserName, FUserId: String;
+    FUserName, FUserId, FRemoteIP: String;
     FIdentityVerified: Boolean;
     FOnEvent: TWDIpcEvent;
     FOnResize: TWDIpcResizeEvent;
@@ -183,6 +184,8 @@ type
       (valid once Connect succeeded; kept after a disconnect). }
     property UserName: String read FUserName;
     property UserId: String read FUserId;
+    { Address of the browser that logged in (from the welcome; '' if unknown). }
+    property RemoteIP: String read FRemoteIP;
     { True when the welcome carried the user: the identity came from the
       master over the keyed handshake (False with an older master). }
     property IdentityVerified: Boolean read FIdentityVerified;
@@ -386,8 +389,8 @@ begin
   finally
     J.Free;
   end;
-  Result := SendFrame(Format('{"t":"welcome","w":%d,"h":%d,"user":%s,"uid":%s}',
-    [W, H, JStr(FCtx.UserName), JStr(FCtx.UserId)]));
+  Result := SendFrame(Format('{"t":"welcome","w":%d,"h":%d,"user":%s,"uid":%s,"remote_ip":%s}',
+    [W, H, JStr(FCtx.UserName), JStr(FCtx.UserId), JStr(FCtx.RemoteIP)]));
 end;
 
 procedure TWDIpcConn.RunCallOnMain;
@@ -878,6 +881,7 @@ begin
     FHeight := J.Get('h', 0);
     FUserName := J.Get('user', '');
     FUserId := J.Get('uid', '');
+    FRemoteIP := J.Get('remote_ip', '');
     FIdentityVerified := FUserName <> '';
   finally
     J.Free;

@@ -142,6 +142,7 @@ begin
   Result.UserName := AUser;
   Result.UserId := 'uid-' + AUser;
   Result.FormClass := 'TFormX';
+  Result.RemoteIP := '192.0.2.10';   // IP do navegador que fez o login (teste)
 end;
 
 var
@@ -178,6 +179,8 @@ begin
   Check('welcome carries the identity the master authenticated',
     A.IdentityVerified and (A.UserName = 'ana') and (A.UserId = 'uid-ana'),
     A.UserName + '/' + A.UserId);
+  Check('welcome carries the browser address of the login',
+    A.RemoteIP = '192.0.2.10', A.RemoteIP);
   Pump(100);
   Check('peer connected', Host.Server.PeerConnected('s1'));
 

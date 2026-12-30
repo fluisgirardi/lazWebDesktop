@@ -330,6 +330,8 @@ begin
   FDisplay.ExtraEnv.Values['WEBDESKTOP_USER'] := FAuth.UserName;
   FDisplay.ExtraEnv.Values['WEBDESKTOP_UID'] := FAuth.UserId;
   FDisplay.ExtraEnv.Values['WEBDESKTOP_SESSION'] := FId;
+  if FAuth.RemoteIP <> '' then
+    FDisplay.ExtraEnv.Values[WD_ENV_REMOTE_IP] := FAuth.RemoteIP;
   // language of the browser that opened the session (e.g. pt-BR)
   if ALang <> '' then FDisplay.ExtraEnv.Values[WD_ENV_LANG] := ALang;
   if FFormClass <> '' then begin
@@ -341,6 +343,7 @@ begin
     Ctx.UserId := FAuth.UserId;
     Ctx.FormClass := FFormClass;
     Ctx.IsAdmin := FAuth.IsAdmin;
+    Ctx.RemoteIP := FAuth.RemoteIP;
     AManager.Ipc.AddPeer(Ctx, Key);
     AManager.Ipc.SetPeerSize(FId, FWidth, FHeight);
     FDisplay.ExtraEnv.Values[WD_ENV_FORM] := FFormClass;

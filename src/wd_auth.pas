@@ -37,6 +37,10 @@ type
     SystemUser: String;
     SystemDomain: String;
     SystemPassword: String;
+    { IP address (RemoteAddress) of the browser that logged in. Filled by the
+      server from the login request, after the authenticator: an authenticator
+      does not set it. Exported to the session (WDSession.RemoteIP). }
+    RemoteIP: String;
   end;
 
   { TWDCustomAuthenticator }
