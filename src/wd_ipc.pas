@@ -11,11 +11,18 @@ unit wd_ipc;
 
   Wire format: frames = u32 little-endian length + UTF-8 JSON object.
     child  -> master  {"t":"hello","session":"..","key":".."}       (first frame)
-    master -> child   {"t":"welcome","w":W,"h":H} | {"t":"error","msg":".."}
+    master -> child   {"t":"welcome","w":W,"h":H,"user":"..","uid":".."}
+                      | {"t":"error","msg":".."}
     child  -> master  {"t":"call","id":N,"m":"method","p":<json>}
     master -> child   {"t":"res","id":N,"r":<json>} | {"t":"res","id":N,"e":"msg"}
     master -> child   {"t":"ev","n":"name","p":<json>}
   Event names starting with '$' are internal ("$size": {"w":..,"h":..}).
+
+  Identity: "user"/"uid" of the welcome are the user the master itself
+  authenticated for that session (TWDIpcContext of AddPeer). The child gets
+  them only after presenting the session's secret key, so unlike the
+  WEBDESKTOP_USER/_UID environment variables they cannot be set by whoever
+  starts the process (TWDIpcClient.IdentityVerified).
 
   Threads:
   - Master: one listener thread + one thread per connection. Method handlers
@@ -148,6 +155,8 @@ type
     FConnected: Boolean;
     FClosing: Boolean;
     FWidth, FHeight: Integer;
+    FUserName, FUserId: String;
+    FIdentityVerified: Boolean;
     FOnEvent: TWDIpcEvent;
     FOnResize: TWDIpcResizeEvent;
     FOnDisconnect: TNotifyEvent;
@@ -170,6 +179,13 @@ type
     property Connected: Boolean read FConnected;
     property Width: Integer read FWidth;
     property Height: Integer read FHeight;
+    { User the master authenticated for this session, from the welcome
+      (valid once Connect succeeded; kept after a disconnect). }
+    property UserName: String read FUserName;
+    property UserId: String read FUserId;
+    { True when the welcome carried the user: the identity came from the
+      master over the keyed handshake (False with an older master). }
+    property IdentityVerified: Boolean read FIdentityVerified;
     { Main thread. AData is freed after the handler returns. }
     property OnEvent: TWDIpcEvent read FOnEvent write FOnEvent;
     property OnResize: TWDIpcResizeEvent read FOnResize write FOnResize;
@@ -370,7 +386,8 @@ begin
   finally
     J.Free;
   end;
-  Result := SendFrame(Format('{"t":"welcome","w":%d,"h":%d}', [W, H]));
+  Result := SendFrame(Format('{"t":"welcome","w":%d,"h":%d,"user":%s,"uid":%s}',
+    [W, H, JStr(FCtx.UserName), JStr(FCtx.UserId)]));
 end;
 
 procedure TWDIpcConn.RunCallOnMain;
@@ -859,6 +876,9 @@ begin
     end;
     FWidth := J.Get('w', 0);
     FHeight := J.Get('h', 0);
+    FUserName := J.Get('user', '');
+    FUserId := J.Get('uid', '');
+    FIdentityVerified := FUserName <> '';
   finally
     J.Free;
   end;

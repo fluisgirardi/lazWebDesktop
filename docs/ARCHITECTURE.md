@@ -319,6 +319,12 @@ WDSession.OnEvent := @SessionEvent;              // main thread
 - The key is in the child's environment: other processes of the **same OS
   user** can read it (`/proc/<pid>/environ`) — same limitation as the rest
   of the isolation (see "Session isolation").
+- Identity: the `welcome` carries `user`/`uid` of the peer (the user the
+  master authenticated). `WDSession.UserName/UserId` return them once
+  connected, with `WDSession.IdentityVerified = True`; before that, or with
+  an older master, they fall back to `WEBDESKTOP_USER/_UID` of the
+  environment with `IdentityVerified = False`. Only a verified identity may
+  be used to log the user into the application without a password.
 - Open (not needed yet): calls from the master to the child; IPC for
   external-command sessions; per-user permission per class (today: any
   logged-in user may open any registered class — check in the

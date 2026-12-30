@@ -71,8 +71,16 @@ type
       connection). Blocks the calling thread until the answer arrives. }
     function Call(const AMethod: String; AParams: TJSONData = nil;
       ATimeoutMs: Integer = WD_IPC_DEFAULT_TIMEOUT): TJSONData;
+    { User of the session. After a successful Connect it is the user the
+      master authenticated, received over the keyed IPC handshake
+      (IdentityVerified = True). Otherwise (not connected yet, connect
+      failed, older master) it falls back to WEBDESKTOP_USER/_UID of the
+      environment, which anyone starting the process can set: then
+      IdentityVerified = False and it must not be used to log in without a
+      password. }
     function UserName: String;
     function UserId: String;
+    function IdentityVerified: Boolean;
     function SessionId: String;
     function FormClassName: String;
     { Language of the browser that opened the session (BCP 47, e.g. pt-BR;
@@ -263,12 +271,23 @@ end;
 
 function TWDSessionClient.UserName: String;
 begin
-  Result := GetEnvironmentVariable('WEBDESKTOP_USER');
+  if FIpc.IdentityVerified then
+    Result := FIpc.UserName
+  else
+    Result := GetEnvironmentVariable('WEBDESKTOP_USER');
 end;
 
 function TWDSessionClient.UserId: String;
 begin
-  Result := GetEnvironmentVariable('WEBDESKTOP_UID');
+  if FIpc.IdentityVerified then
+    Result := FIpc.UserId
+  else
+    Result := GetEnvironmentVariable('WEBDESKTOP_UID');
+end;
+
+function TWDSessionClient.IdentityVerified: Boolean;
+begin
+  Result := FIpc.IdentityVerified;
 end;
 
 function TWDSessionClient.SessionId: String;

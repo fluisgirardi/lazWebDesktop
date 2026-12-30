@@ -1,7 +1,7 @@
 program test_ipc;
 
 { wd_ipc unit test (Linux and Windows, no display needed):
-  handshake (good/bad key, unknown session, duplicate), calls handled on the
+  handshake (good/bad key, unknown session, duplicate, identity in the welcome), calls handled on the
   main thread, handler errors, unknown method, events + "$size", Stop with a
   client still connected (client sees the disconnect), RemovePeer.
 
@@ -140,6 +140,7 @@ begin
   Result := Default(TWDIpcContext);
   Result.SessionId := ASession;
   Result.UserName := AUser;
+  Result.UserId := 'uid-' + AUser;
   Result.FormClass := 'TFormX';
 end;
 
@@ -160,6 +161,8 @@ begin
   // bad key / unknown session are refused
   B := TWDIpcClient.Create;
   Check('wrong key refused', not B.Connect('127.0.0.1', Host.Server.Port, 's1', 'errada', Err), Err);
+  Check('refused connection has no verified identity',
+    (not B.IdentityVerified) and (B.UserName = '') and (B.UserId = ''));
   B.Free;
   B := TWDIpcClient.Create;
   Check('unknown session refused', not B.Connect('127.0.0.1', Host.Server.Port, 'zz', 'x', Err), Err);
@@ -172,6 +175,9 @@ begin
   A.OnDisconnect := @SA.Dc;
   Check('good key accepted', A.Connect('127.0.0.1', Host.Server.Port, 's1', 'chave-ana', Err), Err);
   Check('welcome carries the size', (A.Width = 800) and (A.Height = 600));
+  Check('welcome carries the identity the master authenticated',
+    A.IdentityVerified and (A.UserName = 'ana') and (A.UserId = 'uid-ana'),
+    A.UserName + '/' + A.UserId);
   Pump(100);
   Check('peer connected', Host.Server.PeerConnected('s1'));
 
